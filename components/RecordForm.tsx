@@ -47,7 +47,6 @@ const BREAK_MINUTE_OPTIONS = Array.from({ length: 37 }, (_, index) => index * 5)
 const MAX_AMOUNT = 300000;
 const MAX_DELIVERIES = 500;
 const MAX_WORK_MINUTES = 1440;
-const MAX_COMMENT_LENGTH = 25;
 const MAX_NAME_LENGTH = 20;
 
 type CongratsState = {
@@ -358,7 +357,6 @@ export default function RecordForm() {
   const [profileName, setProfileName] = useState("");
   const [prefecture, setPrefecture] = useState("");
   const [profileArea, setProfileArea] = useState("");
-  const [comment, setComment] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
@@ -454,7 +452,6 @@ export default function RecordForm() {
         setOtherCount(currentOther.deliveries > 0 ? String(currentOther.deliveries) : "");
 
         setRanking(current.ranking !== false);
-        setComment(current.comment ?? "");
       } else {
         setIsEditing(false);
 
@@ -475,7 +472,6 @@ export default function RecordForm() {
         setOtherCount("");
 
         setRanking(true);
-        setComment("");
       }
 
       setLoaded(true);
@@ -595,7 +591,6 @@ export default function RecordForm() {
     const currentDeviceId = getDeviceId();
     const currentProfile = loadProfile();
     const safeName = cleanText(profileName, MAX_NAME_LENGTH);
-    const safeComment = cleanText(comment, MAX_COMMENT_LENGTH);
     const safeBreakMinutes = clampNumber(parseInt(breakTime || "0", 10) || 0, 0, MAX_WORK_MINUTES);
     const safeWorkMinutes = clampNumber(workMinutes, 0, MAX_WORK_MINUTES);
     const safeServices = {
@@ -651,7 +646,7 @@ export default function RecordForm() {
       prefecture: nextProfile.prefecture,
       region: nextProfile.region,
       area: nextProfile.area,
-      comment: safeComment,
+      comment: "",
       startTime,
       endTime,
       breakMinutes: safeBreakMinutes,
@@ -816,7 +811,7 @@ export default function RecordForm() {
 
         <div className="rounded-2xl bg-white p-4 shadow-sm">
 
-          <div className="grid grid-cols-[1fr_1fr_1fr_1.15fr] gap-1.5 text-xs text-gray-700">
+          <div className="grid grid-cols-3 gap-2 text-xs text-gray-700">
             <label className="min-w-0">
               <span className="mb-1 block font-bold">開始</span>
               <input
@@ -863,15 +858,16 @@ export default function RecordForm() {
               </select>
             </label>
 
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="mt-5 h-10 min-w-0 rounded-xl bg-green-600 px-2 text-xs font-black text-white shadow-sm active:bg-green-700 disabled:bg-gray-300"
-            >
-              保存する
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="mt-3 h-12 w-full rounded-2xl bg-green-600 px-4 text-base font-black text-white shadow-sm active:bg-green-700 disabled:bg-gray-300"
+          >
+            保存する
+          </button>
 
           <div className="mt-4 space-y-3">
             <Row company="Uber" value={uber} count={uberCount} onChange={setUber} onCountChange={setUberCount} />
@@ -909,18 +905,6 @@ export default function RecordForm() {
             />
             <Row company="その他" value={other} count={otherCount} onChange={setOther} onCountChange={setOtherCount} />
           </div>
-
-          <label className="mt-4 block text-sm text-gray-800">
-            <span className="font-bold">一言コメント 任意</span>
-            <input
-              type="text"
-              value={comment}
-              maxLength={MAX_COMMENT_LENGTH}
-              onChange={(e) => setComment(cleanText(e.target.value, MAX_COMMENT_LENGTH))}
-              className="mt-2 h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100"
-              placeholder="最大25文字"
-            />
-          </label>
 
           <label className="mt-4 flex items-center gap-2 text-sm text-gray-800">
             <input
@@ -985,7 +969,6 @@ export default function RecordForm() {
             onSelectDate={setDate}
             launchToken={rocketBulkLaunchToken}
           />
-          <RocketNowDisplayResetButton />
         </div>
 
         <RecordStatsGoalsPanel />
@@ -1051,30 +1034,6 @@ function Row({
           {status}
         </div>
       )}
-    </div>
-  );
-}
-
-function RocketNowDisplayResetButton() {
-  const resetDisplay = () => {
-    [
-      "ubalog-rocketnow-guide-open",
-      "ubalog-rocketnow-bulk-panel-open",
-      "ubalog-rocketnow-accuracy-panel-open",
-      "ubalog-rocketnow-history-panel-open",
-    ].forEach((key) => localStorage.removeItem(key));
-    window.location.reload();
-  };
-
-  return (
-    <div className="flex justify-center">
-      <button
-        type="button"
-        onClick={resetDisplay}
-        className="rounded-full bg-gray-100 px-3 py-1.5 text-[11px] font-bold text-gray-500 active:bg-gray-200"
-      >
-        表示を整える
-      </button>
     </div>
   );
 }

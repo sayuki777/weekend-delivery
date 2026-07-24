@@ -42,17 +42,8 @@ type Profile = {
   rankingName?: string;
 };
 
-function monthKey(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
 function formatCurrency(amount: number) {
   return `¥${Math.max(0, Math.floor(amount)).toLocaleString()}`;
-}
-
-function shortDate(iso: string) {
-  const [, month, day] = iso.split("-");
-  return `${Number(month)}/${Number(day)}`;
 }
 
 function safeNumber(value: unknown) {
@@ -108,14 +99,6 @@ function dedupeRecords(records: StoredRecord[]) {
   return [...map.values()];
 }
 
-function totalDeliveries(record: StoredRecord) {
-  const keys: ServiceKey[] = ["uber", "demae", "menu", "rocket", "other"];
-  return keys.reduce(
-    (sum, key) => sum + safeNumber(record.services?.[key]?.deliveries),
-    0
-  );
-}
-
 function toIsoDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
     date.getDate()
@@ -158,7 +141,6 @@ export default function RecordStatsGoalsPanel() {
   const [activeUser, setActiveUser] = useState<UbalogUser | null>(null);
   const [deviceId, setDeviceId] = useState("");
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
-  const month = monthKey(currentMonth);
 
   useEffect(() => {
     const load = () => {
@@ -199,29 +181,10 @@ export default function RecordStatsGoalsPanel() {
   const personalRecords = useMemo(() => {
     const filtered = activeUser
       ? records.filter((record) => recordBelongsToUser(record, activeUser, deviceId))
-      : records;
+      : [];
     return dedupeRecords(filtered);
   }, [activeUser, deviceId, records]);
 
-  const monthRecords = personalRecords.filter((record) => record.date.startsWith(month));
-  const monthTotal = monthRecords.reduce((sum, record) => sum + safeNumber(record.total), 0);
-  const activeDays = monthRecords.filter(
-    (record) => safeNumber(record.total) > 0 || safeNumber(record.workMinutes) > 0
-  ).length;
-  const dailyAverage = activeDays > 0 ? Math.floor(monthTotal / activeDays) : 0;
-  const deliveries = monthRecords.reduce((sum, record) => sum + totalDeliveries(record), 0);
-  const previousMonthDate = new Date();
-  previousMonthDate.setMonth(previousMonthDate.getMonth() - 1, 1);
-  const previousMonth = monthKey(previousMonthDate);
-  const previousTotal = personalRecords
-    .filter((record) => record.date.startsWith(previousMonth))
-    .reduce((sum, record) => sum + safeNumber(record.total), 0);
-  const compareText =
-    previousTotal > 0
-      ? `${monthTotal >= previousTotal ? "+" : "-"}${formatCurrency(Math.abs(monthTotal - previousTotal))}`
-      : "-";
-  const bestRecord =
-    [...monthRecords].sort((a, b) => safeNumber(b.total) - safeNumber(a.total))[0] ?? null;
   const today = new Date();
   const thisWeekStart = startOfWeek(today);
   const thisWeekEnd = new Date(thisWeekStart);
@@ -249,79 +212,33 @@ export default function RecordStatsGoalsPanel() {
   return (
     <div className="mt-4 space-y-3 pb-32">
       <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="text-sm font-black text-gray-900">個人成績</div>
-        <div className="mt-1 text-xs font-bold text-gray-500">
-          マイページと同じ記録データで集計しています
-        </div>
-
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <MiniStat label="今月の売上" value={formatCurrency(monthTotal)} strong />
-          <MiniStat label="稼働日数" value={`${activeDays}日`} />
-          <MiniStat label="日給平均" value={formatCurrency(dailyAverage)} />
-          <MiniStat label="前月比" value={compareText} />
-          <MiniStat label="件数" value={`${deliveries.toLocaleString()}件`} />
-          <MiniStat label="記録日" value={`${monthRecords.length}日分`} />
-        </div>
-
-        <div className="mt-3 rounded-2xl bg-amber-50 px-3 py-3">
-          <div className="text-xs font-black text-amber-700">今月の最高売上日</div>
-          {bestRecord ? (
-            <div className="mt-2 flex items-center justify-between gap-3">
-              <div className="text-sm font-black text-gray-950">{shortDate(bestRecord.date)}</div>
-              <div className="text-lg font-black text-gray-950">
-                {formatCurrency(safeNumber(bestRecord.total))}
-              </div>
-            </div>
-          ) : (
-            <div className="mt-2 text-xs font-bold text-gray-500">まだ記録がありません</div>
-          )}
-        </div>
-      </section>
-
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="text-sm font-black text-gray-900">売上進捗</div>
-        <div className="mt-3 overflow-hidden rounded-2xl border border-gray-100 text-center text-[10px] font-black">
-          <ProgressRow
-            head="週"
-            values={[
-              formatCurrency(thisWeekTotal),
-              formatCurrency(lastWeekTotal),
-              thisWeekGoal > 0 ? formatCurrency(thisWeekGoal) : "-",
-            ]}
-          />
-          <ProgressRow
-            head=""
-            muted
-            values={[
-              "",
-              progressPercent(thisWeekTotal, lastWeekTotal),
-              progressPercent(thisWeekTotal, thisWeekGoal),
-            ]}
-          />
-          <ProgressRow
-            head="月"
-            values={[
-              formatCurrency(thisMonthTotal),
-              formatCurrency(lastMonthTotal),
-              thisMonthGoal > 0 ? formatCurrency(thisMonthGoal) : "-",
-            ]}
-          />
-          <ProgressRow
-            head=""
-            muted
-            values={[
-              "",
-              progressPercent(thisMonthTotal, lastMonthTotal),
-              progressPercent(thisMonthTotal, thisMonthGoal),
-            ]}
-          />
-        </div>
-        <div className="mt-1 grid grid-cols-[0.45fr_1fr_1fr_1fr] gap-px text-center text-[9px] font-bold text-gray-400">
-          <span />
-          <span>今</span>
-          <span>比較</span>
-          <span>目標</span>
-        </div>
+        <div className="text-sm font-black text-gray-900">目標状況</div>
+        <GoalStatusTable
+          title="今週の状況"
+          firstRow={[
+            { label: "今週の売上", value: formatCurrency(thisWeekTotal) },
+            { label: "先週の売上", value: formatCurrency(lastWeekTotal) },
+            { label: "今週の目標", value: thisWeekGoal > 0 ? formatCurrency(thisWeekGoal) : "-" },
+          ]}
+          secondRow={[
+            "",
+            progressPercent(thisWeekTotal, lastWeekTotal),
+            progressPercent(thisWeekTotal, thisWeekGoal),
+          ]}
+        />
+        <GoalStatusTable
+          title="今月の状況"
+          firstRow={[
+            { label: "今月の売上", value: formatCurrency(thisMonthTotal) },
+            { label: "先月の売上", value: formatCurrency(lastMonthTotal) },
+            { label: "今月の目標", value: thisMonthGoal > 0 ? formatCurrency(thisMonthGoal) : "-" },
+          ]}
+          secondRow={[
+            "",
+            progressPercent(thisMonthTotal, lastMonthTotal),
+            progressPercent(thisMonthTotal, thisMonthGoal),
+          ]}
+        />
       </section>
 
       <section className="rounded-2xl bg-white p-4 shadow-sm">
@@ -336,50 +253,38 @@ export default function RecordStatsGoalsPanel() {
   );
 }
 
-function MiniStat({
-  label,
-  value,
-  strong = false,
+function GoalStatusTable({
+  title,
+  firstRow,
+  secondRow,
 }: {
-  label: string;
-  value: string;
-  strong?: boolean;
+  title: string;
+  firstRow: Array<{ label: string; value: string }>;
+  secondRow: [string, string, string];
 }) {
   return (
-    <div className="min-w-0 rounded-xl bg-gray-50 px-3 py-2">
-      <div className="truncate text-[11px] font-bold text-gray-500">{label}</div>
-      <div
-        className={`mt-1 truncate font-black ${
-          strong ? "text-base text-gray-900" : "text-sm text-gray-800"
-        }`}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function ProgressRow({
-  head,
-  values,
-  muted = false,
-}: {
-  head: string;
-  values: [string, string, string];
-  muted?: boolean;
-}) {
-  return (
-    <div
-      className={`grid grid-cols-[0.45fr_1fr_1fr_1fr] border-b border-gray-100 last:border-b-0 ${
-        muted ? "bg-gray-50 text-gray-500" : "bg-white text-gray-900"
-      }`}
-    >
-      <div className="min-w-0 border-r border-gray-100 px-1 py-2">{head}</div>
-      {values.map((value, index) => (
-        <div key={`${head}-${index}`} className="min-w-0 border-r border-gray-100 px-1 py-2 last:border-r-0">
-          <span className="block truncate">{value}</span>
+    <div className="mt-3">
+      <div className="mb-2 text-xs font-black text-green-700">{title}</div>
+      <div className="overflow-hidden rounded-2xl border border-gray-100 text-center text-[10px] font-black">
+        <div className="grid grid-cols-3 bg-white text-gray-900">
+          {firstRow.map((item) => (
+            <div key={item.label} className="min-w-0 border-r border-gray-100 px-1 py-2 last:border-r-0">
+              <div className="truncate text-[9px] text-gray-500">{item.label}</div>
+              <div className="mt-1 truncate text-[11px] text-gray-900">{item.value}</div>
+            </div>
+          ))}
         </div>
-      ))}
+        <div className="grid grid-cols-3 border-t border-gray-100 bg-gray-50 text-gray-500">
+          {secondRow.map((value, index) => (
+            <div key={`${title}-${index}`} className="min-w-0 border-r border-gray-100 px-1 py-2 last:border-r-0">
+              <span className="block truncate">
+                {index === 1 ? "対比較 " : index === 2 ? "対目標 " : ""}
+                {value}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
