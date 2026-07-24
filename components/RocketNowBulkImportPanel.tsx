@@ -84,6 +84,7 @@ export default function RocketNowBulkImportPanel({
     if (!launchToken) return;
     const timer = window.setTimeout(() => {
       setPanelOpen(true);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       fileInputRef.current?.click();
     }, 250);
     return () => window.clearTimeout(timer);
@@ -93,10 +94,15 @@ export default function RocketNowBulkImportPanel({
     const selectedFiles = Array.from(files ?? []).filter((file) =>
       file.type.startsWith("image/")
     );
-    if (selectedFiles.length === 0 || loading) return;
+    setPanelOpen(true);
+    if (selectedFiles.length === 0) {
+      setMessage("画像を選択してください");
+      return;
+    }
+    if (loading) return;
 
     setLoading(true);
-    setMessage("");
+    setMessage(`${selectedFiles.length}枚の画像を選択しました。読み取り中です...`);
     setRows([]);
     setImportedSummary([]);
     setConfirming(false);
@@ -123,7 +129,7 @@ export default function RocketNowBulkImportPanel({
           : "日別データが見つかりませんでした"
       );
     } catch {
-      setMessage("読み取れませんでした。スクショを変えてお試しください");
+      setMessage("読み取りできませんでした。金額や件数を手入力してください。");
     } finally {
       setLoading(false);
     }
@@ -250,7 +256,10 @@ export default function RocketNowBulkImportPanel({
           <button
             type="button"
             disabled={loading}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (fileInputRef.current) fileInputRef.current.value = "";
+              fileInputRef.current?.click();
+            }}
             className="h-11 w-full rounded-xl bg-green-600 px-3 text-sm font-black text-white active:bg-green-700 disabled:bg-gray-300"
           >
             スクショをまとめて選ぶ

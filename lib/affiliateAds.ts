@@ -103,7 +103,7 @@ export function shouldShowCustomerAffiliateAds() {
 
 export function shouldShowDriverAffiliateAds(now = new Date()) {
   if (readForceFlag()) return true;
-  const start = new Date(now.getFullYear(), 7, 1);
+  const start = new Date(now.getFullYear(), 8, 1);
   return now >= start;
 }
 

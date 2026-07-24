@@ -203,8 +203,9 @@ export default function RecordGoalCalendar({
   const [activeUser, setActiveUser] = useState<UbalogUser | null>(null);
   const [plan, setPlan] = useState<MonthlyGoalPlan | null>(null);
   const [showGoals, setShowGoals] = useState(() => {
-    if (typeof window === "undefined") return true;
-    return localStorage.getItem(SHOW_GOALS_KEY) !== "false";
+    if (typeof window === "undefined") return false;
+    const stored = localStorage.getItem(SHOW_GOALS_KEY);
+    return stored === "true";
   });
   const month = monthKeyFromIso(selectedDate);
   const today = todayIsoDate();
@@ -337,7 +338,7 @@ export default function RecordGoalCalendar({
                 }}
                 className={`min-h-[48px] min-w-0 rounded-lg border px-0.5 py-1 text-left tracking-tight ${
                   isSelected
-                    ? "border-green-600 bg-green-50 ring-2 ring-green-100"
+                    ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
                     : achieved
                     ? "border-green-200 bg-green-50"
                     : "border-gray-100 bg-white"

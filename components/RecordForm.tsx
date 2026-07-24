@@ -33,7 +33,12 @@ import {
   isAnonymousDisplayName,
   setActiveUser,
 } from "@/lib/users";
-import { saveRecordWithSync } from "@/lib/sharedRecords";
+import {
+  fetchSharedRecords,
+  mergeRecords,
+  saveRecordWithSync,
+  type SharedRecord,
+} from "@/lib/sharedRecords";
 import { buildRecordShareText, openXShare } from "@/lib/share";
 
 const STORAGE_KEY = "ubalog-records";
@@ -54,11 +59,15 @@ type CongratsState = {
 type StoredRecord = {
   date: string;
   userId?: string;
+  displayName?: string;
   name?: string;
+  rankingName?: string;
+  nickname?: string;
   prefecture?: string;
   region?: string;
   area?: string;
   comment?: string;
+  hidden?: boolean;
   total: number;
   ranking: boolean;
   hourly: number;
@@ -237,6 +246,20 @@ function sumRecords(records: StoredRecord[]) {
   return records.reduce((sum, record) => sum + record.total, 0);
 }
 
+function recordTime(record: StoredRecord) {
+  return new Date(record.updatedAt || record.createdAt || "").getTime() || 0;
+}
+
+function latestRecordForDate(records: StoredRecord[], targetDate: string) {
+  return records
+    .filter((item) => item.date === targetDate && (item as StoredRecord & { hidden?: boolean }).hidden !== true)
+    .sort((a, b) => recordTime(b) - recordTime(a))[0];
+}
+
+function serviceValue(record: StoredRecord, key: keyof StoredRecord["services"]) {
+  return record.services?.[key] ?? { amount: 0, deliveries: 0 };
+}
+
 function formatCurrency(amount: number) {
   return `￥${amount.toLocaleString()}`;
 }
@@ -349,11 +372,26 @@ export default function RecordForm() {
   }, [searchParams]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const records = loadRecords();
+    let active = true;
+    const loadSelectedDateRecord = async () => {
+      const localRecords = loadRecords();
       const profile = loadProfile();
       const activeUser = ensureActiveUserFromProfile(profile);
-      const current = records.find((item) => item.date === date);
+      let records = localRecords;
+
+      try {
+        const remoteRecords = await fetchSharedRecords();
+        records = mergeRecords(
+          localRecords as unknown as SharedRecord[],
+          remoteRecords
+        ) as unknown as StoredRecord[];
+      } catch {
+        records = localRecords;
+      }
+
+      if (!active) return;
+
+      const current = latestRecordForDate(records, date);
       setRecordCount(records.length);
       setRecordGuideDismissed(readStorageBoolean(RECORD_GUIDE_DISMISSED_KEY));
       const storedName =
@@ -363,12 +401,17 @@ export default function RecordForm() {
         profile.nickname ??
         activeUser?.name ??
         "";
-      setProfileName(isAnonymousDisplayName(storedName) ? "" : storedName);
+      const profileNameValue = isAnonymousDisplayName(storedName) ? "" : storedName;
+      setProfileName(profileNameValue);
       setPrefecture(activeUser?.prefecture ?? profile.prefecture ?? "");
       setProfileArea(activeUser?.area ?? profile.area ?? "");
 
       if (current) {
         setIsEditing(true);
+        const currentName = current.name ?? current.displayName ?? profileNameValue;
+        setProfileName(isAnonymousDisplayName(currentName) ? "" : currentName);
+        setPrefecture(current.prefecture ?? activeUser?.prefecture ?? profile.prefecture ?? "");
+        setProfileArea(current.area ?? activeUser?.area ?? profile.area ?? "");
 
         setStartTime(current.startTime ?? "");
         setEndTime(current.endTime ?? "");
@@ -376,19 +419,25 @@ export default function RecordForm() {
           typeof current.breakMinutes === "number" ? String(current.breakMinutes) : ""
         );
 
-        setUber(current.services.uber.amount > 0 ? String(current.services.uber.amount) : "");
-        setDemae(current.services.demae.amount > 0 ? String(current.services.demae.amount) : "");
-        setMenu(current.services.menu.amount > 0 ? String(current.services.menu.amount) : "");
-        setRocket(current.services.rocket.amount > 0 ? String(current.services.rocket.amount) : "");
-        setOther(current.services.other.amount > 0 ? String(current.services.other.amount) : "");
+        const currentUber = serviceValue(current, "uber");
+        const currentDemae = serviceValue(current, "demae");
+        const currentMenu = serviceValue(current, "menu");
+        const currentRocket = serviceValue(current, "rocket");
+        const currentOther = serviceValue(current, "other");
 
-        setUberCount(current.services.uber.deliveries > 0 ? String(current.services.uber.deliveries) : "");
-        setDemaeCount(current.services.demae.deliveries > 0 ? String(current.services.demae.deliveries) : "");
-        setMenuCount(current.services.menu.deliveries > 0 ? String(current.services.menu.deliveries) : "");
-        setRocketCount(current.services.rocket.deliveries > 0 ? String(current.services.rocket.deliveries) : "");
-        setOtherCount(current.services.other.deliveries > 0 ? String(current.services.other.deliveries) : "");
+        setUber(currentUber.amount > 0 ? String(currentUber.amount) : "");
+        setDemae(currentDemae.amount > 0 ? String(currentDemae.amount) : "");
+        setMenu(currentMenu.amount > 0 ? String(currentMenu.amount) : "");
+        setRocket(currentRocket.amount > 0 ? String(currentRocket.amount) : "");
+        setOther(currentOther.amount > 0 ? String(currentOther.amount) : "");
 
-        setRanking(current.ranking);
+        setUberCount(currentUber.deliveries > 0 ? String(currentUber.deliveries) : "");
+        setDemaeCount(currentDemae.deliveries > 0 ? String(currentDemae.deliveries) : "");
+        setMenuCount(currentMenu.deliveries > 0 ? String(currentMenu.deliveries) : "");
+        setRocketCount(currentRocket.deliveries > 0 ? String(currentRocket.deliveries) : "");
+        setOtherCount(currentOther.deliveries > 0 ? String(currentOther.deliveries) : "");
+
+        setRanking(current.ranking !== false);
         setComment(current.comment ?? "");
       } else {
         setIsEditing(false);
@@ -414,9 +463,16 @@ export default function RecordForm() {
       }
 
       setLoaded(true);
+    };
+
+    const timer = window.setTimeout(() => {
+      void loadSelectedDateRecord();
     }, 0);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [date]);
 
   useEffect(() => {
@@ -688,16 +744,40 @@ export default function RecordForm() {
   return (
     <main className="mx-auto min-h-screen w-full max-w-[430px] overflow-x-hidden bg-gray-50 pb-24">
       <AppHeader
+        hideProfileLink
         centerContent={
-          <input
-            type="text"
-            value={profileName}
-            maxLength={MAX_NAME_LENGTH}
-            onChange={(e) => handleNameChange(e.target.value)}
-            className="h-10 w-full min-w-0 rounded-xl border border-white/25 bg-white px-3 text-sm font-black text-gray-900 outline-none placeholder:text-gray-400 focus:border-white focus:ring-2 focus:ring-white/40"
-            placeholder="表示名入力"
-            aria-label="表示名入力"
-          />
+          <div className="grid w-full min-w-0 grid-cols-[1.25fr_0.9fr_0.9fr] gap-1.5">
+            <input
+              type="text"
+              value={profileName}
+              maxLength={MAX_NAME_LENGTH}
+              onChange={(e) => handleNameChange(e.target.value)}
+              className="h-9 min-w-0 rounded-xl border border-white/25 bg-white px-2 text-[12px] font-black text-gray-900 outline-none placeholder:text-gray-400 focus:border-white focus:ring-2 focus:ring-white/40"
+              placeholder="表示名入力"
+              aria-label="表示名入力"
+            />
+            <select
+              value={prefecture}
+              onChange={(e) => handlePrefectureChange(e.target.value)}
+              className="h-9 min-w-0 rounded-xl border border-white/25 bg-white px-1 text-[11px] font-black text-gray-900 outline-none focus:border-white focus:ring-2 focus:ring-white/40"
+              aria-label="都道府県"
+            >
+              <option value="">都道府県</option>
+              {PREFECTURES.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={profileArea}
+              onChange={(e) => handleAreaChange(e.target.value)}
+              className="h-9 min-w-0 rounded-xl border border-white/25 bg-white px-2 text-[11px] font-black text-gray-900 outline-none placeholder:text-gray-400 focus:border-white focus:ring-2 focus:ring-white/40"
+              placeholder="エリア"
+              aria-label="エリア"
+            />
+          </div>
         }
       />
       <Toast
@@ -714,30 +794,6 @@ export default function RecordForm() {
 
       <div className="sticky top-16 z-20 border-b bg-white px-4 pb-3 pt-2">
         <RecordGoalCalendar selectedDate={date} onSelectDate={setDate} />
-
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <select
-            value={prefecture}
-            onChange={(e) => handlePrefectureChange(e.target.value)}
-            className="h-10 min-w-0 rounded-xl border border-gray-200 bg-gray-50 px-1.5 text-xs font-bold outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100"
-            aria-label="都道府県"
-          >
-            <option value="">都道府県</option>
-            {PREFECTURES.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={profileArea}
-            onChange={(e) => handleAreaChange(e.target.value)}
-            className="h-10 min-w-0 rounded-xl border border-gray-200 bg-gray-50 px-2 text-xs font-bold outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100"
-            placeholder="エリア"
-            aria-label="エリア"
-          />
-        </div>
       </div>
 
       <div className="px-4 py-4 pb-[calc(14rem+env(safe-area-inset-bottom))]">
@@ -752,32 +808,6 @@ export default function RecordForm() {
             />
           </div>
         )}
-
-        <div className="mb-3 rounded-2xl bg-white p-3 shadow-sm">
-          <div className="flex items-center gap-2">
-            <div className="shrink-0 text-sm font-bold text-gray-700">日付</div>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="h-10 min-w-0 flex-1 rounded-xl border border-gray-200 bg-gray-50 px-2 text-sm font-bold outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100"
-            />
-            <button
-              type="button"
-              onClick={() => setDate(todayIsoDate())}
-              className="h-9 shrink-0 rounded-full bg-green-600 px-3 text-xs font-bold text-white active:bg-green-700"
-            >
-              今日
-            </button>
-            <button
-              type="button"
-              onClick={() => setDate(offsetIsoDate(-1))}
-              className="h-9 shrink-0 rounded-full bg-gray-100 px-3 text-xs font-bold text-gray-700 active:bg-gray-200"
-            >
-              昨日
-            </button>
-          </div>
-        </div>
 
         <div className="rounded-2xl bg-white p-4 shadow-sm">
 
