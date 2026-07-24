@@ -11,6 +11,7 @@ import Toast from "@/components/Toast";
 import RocketNowBulkImportPanel from "@/components/RocketNowBulkImportPanel";
 import RecordGoalCalendar from "@/components/RecordGoalCalendar";
 import RecordStatsGoalsPanel from "@/components/RecordStatsGoalsPanel";
+import { applyAdminRecordFilter } from "@/lib/admin";
 import { PREFECTURES } from "@/lib/areas";
 import { getMonthlyGoal } from "@/lib/goals";
 import { saveHighlightUpdate, type HighlightField } from "@/lib/highlights";
@@ -68,6 +69,8 @@ type StoredRecord = {
   area?: string;
   comment?: string;
   hidden?: boolean;
+  hiddenAt?: string;
+  hiddenReason?: string;
   isTestData?: boolean;
   total: number;
   ranking: boolean;
@@ -659,15 +662,17 @@ export default function RecordForm() {
       updatedAt: now,
     };
 
+    const filteredRecord = applyAdminRecordFilter(newRecord, now) as StoredRecord;
     const filtered = records.filter(
       (item) => !(item.date === date && isOwnEditableRecord(item, currentDeviceId, activeUser.id))
     );
-    const next = [newRecord, ...filtered].sort((a, b) =>
+    const next = [filteredRecord, ...filtered].sort((a, b) =>
       a.date < b.date ? 1 : -1
     );
+    const visibleNext = next.filter((record) => record.hidden !== true);
 
     saveRecords(next);
-    void saveRecordWithSync(newRecord);
+    void saveRecordWithSync(filteredRecord);
     if (startTime && endTime) {
       saveLastWorkTime({
         startTime,
@@ -675,27 +680,29 @@ export default function RecordForm() {
         breakMinutes: safeBreakMinutes,
       });
     }
-    addNewsForRecord(newRecord, next);
-    addTopUpdateNewsForRecord(newRecord, next);
-    addBreakingRecordNews(newRecord);
-    saveHighlightUpdate({
-      recordDate: newRecord.date,
-      fields: buildHighlightFields(newRecord, next),
-      createdAt: now,
-    });
+    if (filteredRecord.hidden !== true) {
+      addNewsForRecord(filteredRecord, next);
+      addTopUpdateNewsForRecord(filteredRecord, next);
+      addBreakingRecordNews(filteredRecord);
+      saveHighlightUpdate({
+        recordDate: filteredRecord.date,
+        fields: buildHighlightFields(filteredRecord, next),
+        createdAt: now,
+      });
+    }
 
-    const plan = getMonthlyGoal(monthKeyFromDate(newRecord.date));
-    const week = getWeekRange(newRecord.date);
+    const plan = getMonthlyGoal(monthKeyFromDate(filteredRecord.date));
+    const week = getWeekRange(filteredRecord.date);
     const weeklyTarget =
       plan?.dailyGoals
         .filter((goal) => goal.date >= week.start && goal.date <= week.end)
         .reduce((sum, goal) => sum + goal.targetAmount, 0) ?? 0;
     const weeklyActual = sumRecords(
-      next.filter((record) => record.date >= week.start && record.date <= week.end)
+      visibleNext.filter((record) => record.date >= week.start && record.date <= week.end)
     );
     const monthlyTarget = plan?.dailyGoals.reduce((sum, goal) => sum + goal.targetAmount, 0) ?? 0;
     const monthlyActual = sumRecords(
-      next.filter((record) => record.date.startsWith(monthKeyFromDate(newRecord.date)))
+      visibleNext.filter((record) => record.date.startsWith(monthKeyFromDate(filteredRecord.date)))
     );
 
     const nextCongrats: CongratsState =
@@ -728,13 +735,13 @@ export default function RecordForm() {
       setToastMessage(isEditing ? "更新しました" : "保存しました");
     }
     setAfterSaveMessage(isFirstRecordSave ? "記録しました！" : "記録しました");
-    setLastSavedRecord(newRecord);
+    setLastSavedRecord(filteredRecord);
     setShowAfterSaveActions(true);
     setSaving(true);
     setShowToast(true);
 
     setTimeout(() => {
-      router.push(rankingUrlForDate(newRecord.date));
+      router.push(rankingUrlForDate(filteredRecord.date));
       router.refresh();
     }, nextCongrats ? 2600 : 1000);
   };

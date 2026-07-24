@@ -7,7 +7,7 @@ import Link from "next/link";
 import AppHeader from "@/components/AppHeader";
 import BottomMenu from "@/components/BottomMenu";
 import Toast from "@/components/Toast";
-import { useAdminMode } from "@/lib/admin";
+import { applyAdminRealtimeOfferFilter, useAdminMode } from "@/lib/admin";
 import {
   analyzeRocketNowOfferImageWithOcr,
   type RocketNowOcrProgress,
@@ -674,18 +674,22 @@ export default function RealtimeBoard() {
         ...(submitLocation ? submitLocation : {}),
       };
 
-      const next = [newOffer, ...offers].sort((a, b) =>
+      const filteredOffer = applyAdminRealtimeOfferFilter(newOffer, now) as RealtimeOffer;
+      const nextLocal = [filteredOffer, ...loadAllOffers()].sort((a, b) =>
         a.createdAt < b.createdAt ? 1 : -1
       );
-      saveOffers(next);
+      const next = nextLocal.filter((offer) => offer.hidden !== true);
+      saveOffers(nextLocal);
       markRealtimeOfferPosted();
-      void upsertSharedRealtimeOffer(newOffer);
-      addBreakingRealtimeNews({
-        name: newOffer.name,
-        amount: newOffer.amount,
-        service: newOffer.service,
-        offerId: newOffer.id,
-      });
+      void upsertSharedRealtimeOffer(filteredOffer);
+      if (filteredOffer.hidden !== true) {
+        addBreakingRealtimeNews({
+          name: filteredOffer.name,
+          amount: filteredOffer.amount,
+          service: filteredOffer.service,
+          offerId: filteredOffer.id,
+        });
+      }
       if (shouldSaveRocketNowFeedback) {
         saveRocketNowScanFeedback({
           id: `${now}-${Math.random().toString(36).slice(2)}`,
@@ -697,7 +701,7 @@ export default function RealtimeBoard() {
         });
       }
       setOffers(next);
-      setSelectedOfferId(newOffer.id);
+      setSelectedOfferId(filteredOffer.hidden === true ? next[0]?.id ?? null : filteredOffer.id);
 
       setArea("");
       setService("Uber");
@@ -715,7 +719,7 @@ export default function RealtimeBoard() {
       setShareImageMessage("");
       clearScanResult();
       setScanLoading(false);
-      setLastSharedOffer(newOffer);
+      setLastSharedOffer(filteredOffer);
       showMessage("共有しました");
     } finally {
       setSubmittingOffer(false);

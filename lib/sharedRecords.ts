@@ -158,24 +158,55 @@ export async function fetchSharedRecords() {
   }
 }
 
-export async function hideSharedRecord(record: SharedRecord, reason = "admin_hidden") {
+export async function fetchSharedRecordsForAdmin() {
+  if (!db) return [];
+
+  try {
+    const snapshot = await getDocs(collection(db, SHARED_RECORDS_COLLECTION));
+    return snapshot.docs.map((item) => ({
+      ...(item.data() as SharedRecord),
+      firestoreId: item.id,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function setSharedRecordHidden(
+  record: SharedRecord,
+  hidden: boolean,
+  reason = "管理画面から変更"
+) {
   if (!db) return;
+
   const sanitized = sanitizeSharedRecord({
     ...record,
-    hidden: true,
-    hiddenAt: new Date().toISOString(),
-    hiddenReason: reason,
+    hidden,
+    hiddenAt: hidden ? new Date().toISOString() : record.hiddenAt,
+    hiddenReason: hidden ? reason : record.hiddenReason,
   });
   if (!sanitized) return;
 
   const targetId = record.firestoreId || recordDocId(sanitized);
   try {
-    await setDoc(doc(db, SHARED_RECORDS_COLLECTION, targetId), sanitized, {
-      merge: true,
-    });
+    await setDoc(
+      doc(db, SHARED_RECORDS_COLLECTION, targetId),
+      {
+        ...sanitized,
+        hidden,
+        ...(hidden
+          ? { hiddenAt: sanitized.hiddenAt, hiddenReason: sanitized.hiddenReason }
+          : {}),
+      },
+      { merge: true }
+    );
   } catch {
-    // Firestore is best-effort. The local hidden state still removes it here.
+    // Firestore is best-effort. The local hidden state still applies here.
   }
+}
+
+export async function hideSharedRecord(record: SharedRecord, reason = "admin_hidden") {
+  await setSharedRecordHidden(record, true, reason);
 }
 
 export async function upsertSharedRecord(record: SharedRecord) {
@@ -184,7 +215,7 @@ export async function upsertSharedRecord(record: SharedRecord) {
   if (now - lastRecordWriteAt < RECORD_WRITE_GUARD_MS) return;
 
   const next = sanitizeSharedRecord(record, true);
-  if (!next || next.hidden === true) return;
+  if (!next) return;
   lastRecordWriteAt = now;
   try {
     await setDoc(doc(db, SHARED_RECORDS_COLLECTION, recordDocId(next)), next, {

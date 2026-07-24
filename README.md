@@ -153,3 +153,12 @@ NEWS_API_KEY=
 - 記録タブでは個人成績枠と売上進捗枠を表示せず、目標状況を週/月の3列テーブルで表示します。
 - 記録タブ上部カレンダーから目標ON/OFFを削除し、サービス選択に応じて本人recordの売上数字を表示します。
 - 記録タブの一言コメント枠と表示を整えるボタンは表示しません。
+
+## 管理画面メモ
+
+- `/admin` に管理画面を追加しています。
+- `NEXT_PUBLIC_UBALOG_ADMIN_KEY` と `/admin?key=...` で簡易的に管理モードへ入ります。
+- 管理画面では records / realtime offers を確認し、投稿を物理削除せず `hidden: true` で非表示にできます。
+- 表示名、売上上限、時給上限、件数上限、報酬上限、NGワードによる自動非表示設定を `ubalog-admin-filter-settings` に保存します。
+- `hidden: true` のデータは管理画面以外のランキング、マイページ、記録タブ、リアルタイム共有、ニュースには表示しない方針です。
+- 本格運用では Firebase Auth、Firestore Security Rules、App Check などの強化が必要です。

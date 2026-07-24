@@ -127,10 +127,21 @@ export async function fetchSharedRealtimeOffers() {
   }
 }
 
+export async function fetchSharedRealtimeOffersForAdmin() {
+  if (!db) return [];
+
+  try {
+    const snapshot = await getDocs(collection(db, REALTIME_OFFERS_COLLECTION));
+    return snapshot.docs.map((item) => item.data() as SharedRealtimeOffer);
+  } catch {
+    return [];
+  }
+}
+
 export async function upsertSharedRealtimeOffer(offer: SharedRealtimeOffer) {
   if (!db) return;
   const sanitized = sanitizeRealtimeOffer(offer);
-  if (!sanitized || sanitized.hidden === true) return;
+  if (!sanitized) return;
 
   try {
     await setDoc(doc(db, REALTIME_OFFERS_COLLECTION, sanitized.id), sanitized, {
@@ -141,22 +152,32 @@ export async function upsertSharedRealtimeOffer(offer: SharedRealtimeOffer) {
   }
 }
 
-export async function hideSharedRealtimeOffer(id: string, reason = "admin_hidden") {
+export async function setSharedRealtimeOfferHidden(
+  id: string,
+  hidden: boolean,
+  reason = "管理画面から変更"
+) {
   if (!db) return;
 
   try {
     await setDoc(
       doc(db, REALTIME_OFFERS_COLLECTION, id),
-      {
-        hidden: true,
-        hiddenAt: new Date().toISOString(),
-        hiddenReason: reason,
-      },
+      hidden
+        ? {
+            hidden: true,
+            hiddenAt: new Date().toISOString(),
+            hiddenReason: reason,
+          }
+        : { hidden: false },
       { merge: true }
     );
   } catch {
     // Firestore is best-effort. The local hidden state still removes it here.
   }
+}
+
+export async function hideSharedRealtimeOffer(id: string, reason = "admin_hidden") {
+  await setSharedRealtimeOfferHidden(id, true, reason);
 }
 
 export async function deleteSharedRealtimeOffer(id: string) {
