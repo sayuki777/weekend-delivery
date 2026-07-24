@@ -2,7 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import GoalDashboard from "@/components/GoalDashboard";
-import { fetchSharedRecords, mergeRecords, type SharedRecord } from "@/lib/sharedRecords";
+import { getMonthlyGoal } from "@/lib/goals";
+import {
+  fetchSharedRecords,
+  getDeviceId,
+  mergeRecords,
+  type SharedRecord,
+} from "@/lib/sharedRecords";
 import {
   ensureActiveUserFromProfile,
   getActiveUser,
@@ -17,12 +23,15 @@ type ServiceKey = "uber" | "demae" | "menu" | "rocket" | "other";
 type StoredRecord = {
   date: string;
   userId?: string;
+  ownerId?: string;
+  deviceId?: string;
   name?: string;
   total: number;
   hourly?: number;
   workMinutes?: number;
   services?: Partial<Record<ServiceKey, { amount?: number; deliveries?: number }>>;
   hidden?: boolean;
+  isTestData?: boolean;
   updatedAt?: string;
 };
 
@@ -72,19 +81,13 @@ function loadRecords(): StoredRecord[] {
   }
 }
 
-function recordBelongsToUser(record: StoredRecord, user: UbalogUser | null, profile: Profile | null) {
-  if (!user) return true;
-  if (record.userId) return record.userId === user.id;
-  const names = [
-    user.name,
-    profile?.displayName,
-    profile?.rankingName,
-    profile?.nickname,
-    profile?.name,
-  ]
-    .map((name) => name?.trim())
-    .filter(Boolean);
-  return Boolean(record.name?.trim() && names.includes(record.name.trim()));
+function recordBelongsToUser(record: StoredRecord, user: UbalogUser | null, deviceId: string) {
+  if (record.hidden === true || record.isTestData === true) return false;
+  if (record.deviceId && record.deviceId === deviceId) return true;
+  if (!user) return false;
+  if (record.userId && record.userId === user.id) return true;
+  if (record.ownerId && record.ownerId === user.id) return true;
+  return false;
 }
 
 function dedupeRecords(records: StoredRecord[]) {
@@ -113,39 +116,47 @@ function totalDeliveries(record: StoredRecord) {
   );
 }
 
-function safeServiceAmount(record: StoredRecord, key: ServiceKey) {
-  return safeNumber(record.services?.[key]?.amount);
+function toIsoDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate()
+  ).padStart(2, "0")}`;
 }
 
-function monthRange(base: Date, diffMonths: number) {
-  const target = new Date(base.getFullYear(), base.getMonth() + diffMonths, 1);
-  return {
-    key: monthKey(target),
-    label: diffMonths === 0 ? "今月" : diffMonths === -1 ? "前月" : "前々月",
-  };
+function startOfWeek(date: Date) {
+  const next = new Date(date);
+  const day = next.getDay();
+  next.setDate(next.getDate() + (day === 0 ? -6 : 1 - day));
+  return next;
 }
 
-function serviceSales(records: StoredRecord[]) {
-  const items: { key: ServiceKey; label: string; amount: number }[] = [
-    { key: "uber", label: "Uber", amount: 0 },
-    { key: "demae", label: "出前館", amount: 0 },
-    { key: "rocket", label: "ロケナウ", amount: 0 },
-    { key: "menu", label: "menu", amount: 0 },
-    { key: "other", label: "その他", amount: 0 },
-  ];
+function sumRecords(records: StoredRecord[], start: string, end: string) {
+  return records
+    .filter((record) => record.date >= start && record.date <= end)
+    .reduce((sum, record) => sum + safeNumber(record.total), 0);
+}
 
-  return items
-    .map((item) => ({
-      ...item,
-      amount: records.reduce((sum, record) => sum + safeServiceAmount(record, item.key), 0),
-    }))
-    .sort((a, b) => b.amount - a.amount);
+function goalSum(start: string, end: string) {
+  const seenMonths = new Set([start.slice(0, 7), end.slice(0, 7)]);
+  let sum = 0;
+  for (const key of seenMonths) {
+    const plan = getMonthlyGoal(key);
+    sum +=
+      plan?.dailyGoals
+        .filter((goal) => goal.date >= start && goal.date <= end)
+        .reduce((total, goal) => total + safeNumber(goal.targetAmount), 0) ?? 0;
+  }
+  return sum;
+}
+
+function progressPercent(current: number, base: number) {
+  if (base <= 0) return "-";
+  return `${Math.round((current / base) * 100)}%`;
 }
 
 export default function RecordStatsGoalsPanel() {
   const [records, setRecords] = useState<StoredRecord[]>([]);
   const [activeUser, setActiveUser] = useState<UbalogUser | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const [deviceId, setDeviceId] = useState("");
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
   const month = monthKey(currentMonth);
 
@@ -154,8 +165,9 @@ export default function RecordStatsGoalsPanel() {
       const nextProfile = loadProfile();
       ensureActiveUserFromProfile(nextProfile);
       const user = getActiveUser();
+      const currentDeviceId = getDeviceId();
       setActiveUser(user);
-      setProfile(nextProfile);
+      setDeviceId(currentDeviceId);
       const localRecords = loadRecords();
       setRecords(localRecords.filter((record) => record.hidden !== true));
       void fetchSharedRecords().then((remoteRecords) => {
@@ -186,10 +198,10 @@ export default function RecordStatsGoalsPanel() {
 
   const personalRecords = useMemo(() => {
     const filtered = activeUser
-      ? records.filter((record) => recordBelongsToUser(record, activeUser, profile))
+      ? records.filter((record) => recordBelongsToUser(record, activeUser, deviceId))
       : records;
     return dedupeRecords(filtered);
-  }, [activeUser, profile, records]);
+  }, [activeUser, deviceId, records]);
 
   const monthRecords = personalRecords.filter((record) => record.date.startsWith(month));
   const monthTotal = monthRecords.reduce((sum, record) => sum + safeNumber(record.total), 0);
@@ -210,17 +222,24 @@ export default function RecordStatsGoalsPanel() {
       : "-";
   const bestRecord =
     [...monthRecords].sort((a, b) => safeNumber(b.total) - safeNumber(a.total))[0] ?? null;
-  const services = serviceSales(monthRecords);
-  const maxServiceAmount = Math.max(...services.map((service) => service.amount), 1);
-  const monthlySales = [0, -1, -2].map((diff) => {
-    const range = monthRange(currentMonth, diff);
-    return {
-      label: range.label,
-      amount: personalRecords
-        .filter((record) => record.date.startsWith(range.key))
-        .reduce((sum, record) => sum + safeNumber(record.total), 0),
-    };
-  });
+  const today = new Date();
+  const thisWeekStart = startOfWeek(today);
+  const thisWeekEnd = new Date(thisWeekStart);
+  thisWeekEnd.setDate(thisWeekStart.getDate() + 6);
+  const lastWeekStart = new Date(thisWeekStart);
+  lastWeekStart.setDate(thisWeekStart.getDate() - 7);
+  const lastWeekEnd = new Date(thisWeekStart);
+  lastWeekEnd.setDate(thisWeekStart.getDate() - 1);
+  const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+  const thisMonthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+  const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const lastMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
+  const thisWeekTotal = sumRecords(personalRecords, toIsoDate(thisWeekStart), toIsoDate(thisWeekEnd));
+  const lastWeekTotal = sumRecords(personalRecords, toIsoDate(lastWeekStart), toIsoDate(lastWeekEnd));
+  const thisWeekGoal = goalSum(toIsoDate(thisWeekStart), toIsoDate(thisWeekEnd));
+  const thisMonthTotal = sumRecords(personalRecords, toIsoDate(thisMonthStart), toIsoDate(thisMonthEnd));
+  const lastMonthTotal = sumRecords(personalRecords, toIsoDate(lastMonthStart), toIsoDate(lastMonthEnd));
+  const thisMonthGoal = goalSum(toIsoDate(thisMonthStart), toIsoDate(thisMonthEnd));
   const changeMonth = (diff: number) => {
     setCurrentMonth(
       (current) => new Date(current.getFullYear(), current.getMonth() + diff, 1)
@@ -260,38 +279,48 @@ export default function RecordStatsGoalsPanel() {
       </section>
 
       <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="text-sm font-black text-gray-900">サービス別売上</div>
-        <div className="mt-3 space-y-2">
-          {services.map((service) => (
-            <div key={service.key} className="min-w-0">
-              <div className="flex items-center justify-between gap-3 text-xs font-bold">
-                <span className="text-gray-600">{service.label}</span>
-                <span className={service.amount > 0 ? "text-gray-900" : "text-gray-400"}>
-                  {formatCurrency(service.amount)}
-                </span>
-              </div>
-              <div className="mt-1 h-2 overflow-hidden rounded-full bg-gray-100">
-                <div
-                  className="h-full rounded-full bg-green-500"
-                  style={{ width: `${Math.round((service.amount / maxServiceAmount) * 100)}%` }}
-                />
-              </div>
-            </div>
-          ))}
+        <div className="text-sm font-black text-gray-900">売上進捗</div>
+        <div className="mt-3 overflow-hidden rounded-2xl border border-gray-100 text-center text-[10px] font-black">
+          <ProgressRow
+            head="週"
+            values={[
+              formatCurrency(thisWeekTotal),
+              formatCurrency(lastWeekTotal),
+              thisWeekGoal > 0 ? formatCurrency(thisWeekGoal) : "-",
+            ]}
+          />
+          <ProgressRow
+            head=""
+            muted
+            values={[
+              "",
+              progressPercent(thisWeekTotal, lastWeekTotal),
+              progressPercent(thisWeekTotal, thisWeekGoal),
+            ]}
+          />
+          <ProgressRow
+            head="月"
+            values={[
+              formatCurrency(thisMonthTotal),
+              formatCurrency(lastMonthTotal),
+              thisMonthGoal > 0 ? formatCurrency(thisMonthGoal) : "-",
+            ]}
+          />
+          <ProgressRow
+            head=""
+            muted
+            values={[
+              "",
+              progressPercent(thisMonthTotal, lastMonthTotal),
+              progressPercent(thisMonthTotal, thisMonthGoal),
+            ]}
+          />
         </div>
-      </section>
-
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="text-sm font-black text-gray-900">月間売上</div>
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {monthlySales.map((item) => (
-            <div key={item.label} className="min-w-0 rounded-2xl bg-gray-50 px-2 py-3 text-center">
-              <div className="text-xs font-bold text-gray-500">{item.label}</div>
-              <div className="mt-1 truncate text-sm font-black text-gray-900">
-                {formatCurrency(item.amount)}
-              </div>
-            </div>
-          ))}
+        <div className="mt-1 grid grid-cols-[0.45fr_1fr_1fr_1fr] gap-px text-center text-[9px] font-bold text-gray-400">
+          <span />
+          <span>今</span>
+          <span>比較</span>
+          <span>目標</span>
         </div>
       </section>
 
@@ -326,6 +355,31 @@ function MiniStat({
       >
         {value}
       </div>
+    </div>
+  );
+}
+
+function ProgressRow({
+  head,
+  values,
+  muted = false,
+}: {
+  head: string;
+  values: [string, string, string];
+  muted?: boolean;
+}) {
+  return (
+    <div
+      className={`grid grid-cols-[0.45fr_1fr_1fr_1fr] border-b border-gray-100 last:border-b-0 ${
+        muted ? "bg-gray-50 text-gray-500" : "bg-white text-gray-900"
+      }`}
+    >
+      <div className="min-w-0 border-r border-gray-100 px-1 py-2">{head}</div>
+      {values.map((value, index) => (
+        <div key={`${head}-${index}`} className="min-w-0 border-r border-gray-100 px-1 py-2 last:border-r-0">
+          <span className="block truncate">{value}</span>
+        </div>
+      ))}
     </div>
   );
 }

@@ -11,6 +11,7 @@ let lastRecordWriteAt = 0;
 export type SharedRecord = {
   date: string;
   userId?: string;
+  ownerId?: string;
   displayName?: string;
   name?: string;
   rankingName?: string;
@@ -86,6 +87,8 @@ export function sanitizeSharedRecord(record: SharedRecord, withDeviceId = false)
     ...record,
     date: record.date,
     deviceId: record.deviceId || (withDeviceId ? getDeviceId() : undefined),
+    userId: trimText(record.userId, 80),
+    ownerId: trimText(record.ownerId, 80),
     displayName: trimText(record.displayName, 20),
     name: trimText(record.name, 20),
     rankingName: trimText(record.rankingName, 20),

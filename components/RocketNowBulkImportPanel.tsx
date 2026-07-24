@@ -222,37 +222,55 @@ export default function RocketNowBulkImportPanel({
   };
 
   return (
-    <section className="min-w-0 overflow-hidden rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm">
-      <button
-        type="button"
-        onClick={() => setPanelOpen(!open)}
-        className="flex w-full min-w-0 items-start justify-between gap-3 text-left"
-      >
-        <div className="min-w-0">
-          <h2 className="text-base font-black text-gray-900">ロケナウ一気読み 📷</h2>
-          <p className="mt-1 text-xs font-bold leading-5 text-gray-600">
-            スクショをまとめて選び、確認してからRocket欄へ反映できます。
-          </p>
-        </div>
-        <span className="shrink-0 rounded-full bg-green-50 px-2 py-1 text-xs font-black text-green-700">
-          {open ? "閉じる" : "開く"}
-        </span>
-      </button>
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          void handleFiles(event.target.files);
+          event.target.value = "";
+        }}
+      />
 
       {open && (
-        <div className="mt-3">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              void handleFiles(event.target.files);
-              event.target.value = "";
-            }}
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 px-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-6">
+          <button
+            type="button"
+            aria-label="閉じる"
+            className="absolute inset-0 cursor-default"
+            onClick={() => setPanelOpen(false)}
           />
+          <section className="relative max-h-[82dvh] w-full max-w-[430px] overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg font-black text-gray-900">ロケナウスキャン</h2>
+                <p className="mt-1 text-xs font-bold leading-5 text-gray-600">
+                  MY収入スクショを選び、Rocket欄へ反映できます。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPanelOpen(false)}
+                className="shrink-0 rounded-full bg-gray-100 px-3 py-2 text-xs font-black text-gray-600 active:bg-gray-200"
+              >
+                閉じる
+              </button>
+            </div>
 
+            <div className="mt-3 rounded-2xl bg-blue-50 px-3 py-3">
+              <div className="text-sm font-black text-blue-900">
+                ロケナウスキャンとは？ 📷
+              </div>
+              <p className="mt-2 text-xs font-bold leading-5 text-blue-900/75">
+                ロケナウのMY収入スクショから、選択中の日付に近い売上と配達件数を読み取ります。
+                読み取り後に金額や件数を確認してから保存してください。
+              </p>
+            </div>
+
+            <div className="mt-3">
           <button
             type="button"
             disabled={loading}
@@ -262,7 +280,7 @@ export default function RocketNowBulkImportPanel({
             }}
             className="h-11 w-full rounded-xl bg-green-600 px-3 text-sm font-black text-white active:bg-green-700 disabled:bg-gray-300"
           >
-            スクショをまとめて選ぶ
+            スクショを選ぶ
           </button>
 
           {(loading || message) && (
@@ -359,9 +377,11 @@ export default function RocketNowBulkImportPanel({
               </div>
             </div>
           )}
+            </div>
+          </section>
         </div>
       )}
-    </section>
+    </>
   );
 }
 

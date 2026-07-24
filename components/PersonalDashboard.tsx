@@ -12,7 +12,7 @@ import {
   getDisplayNameFromProfileOrUser,
   type UbalogUser,
 } from "@/lib/users";
-import { fetchSharedRecords, mergeRecords } from "@/lib/sharedRecords";
+import { fetchSharedRecords, getDeviceId, mergeRecords } from "@/lib/sharedRecords";
 
 const RECORDS_STORAGE_KEY = "ubalog-records";
 const PROFILE_STORAGE_KEY = "ubalog-profile";
@@ -31,6 +31,8 @@ type Profile = {
 type StoredRecord = {
   date: string;
   userId?: string;
+  ownerId?: string;
+  deviceId?: string;
   name?: string;
   comment?: string;
   total: number;
@@ -38,6 +40,7 @@ type StoredRecord = {
   workMinutes: number;
   services?: Partial<Record<ServiceKey, { amount?: number; deliveries?: number }>>;
   hidden?: boolean;
+  isTestData?: boolean;
   updatedAt?: string;
 };
 
@@ -153,22 +156,17 @@ function loadRecords(): StoredRecord[] {
   }
 }
 
-function recordBelongsToUser(record: StoredRecord, user: UbalogUser | null) {
+function recordBelongsToUser(record: StoredRecord, user: UbalogUser | null, deviceId: string) {
+  if (record.hidden === true || record.isTestData === true) return false;
+  if (record.deviceId && record.deviceId === deviceId) return true;
   if (!user) return false;
-  if (record.userId) return record.userId === user.id;
-  return record.name?.trim() === user.name;
+  if (record.userId && record.userId === user.id) return true;
+  if (record.ownerId && record.ownerId === user.id) return true;
+  return false;
 }
 
 function nextMonthDate(base: Date, diff: number) {
   return new Date(base.getFullYear(), base.getMonth() + diff, 1);
-}
-
-function monthRange(base: Date, diffMonths: number) {
-  const target = new Date(base.getFullYear(), base.getMonth() + diffMonths, 1);
-  return {
-    key: monthKey(target),
-    label: diffMonths === 0 ? "今月" : diffMonths === -1 ? "前月" : "前々月",
-  };
 }
 
 function previousMonthKeyFrom(base: Date) {
@@ -205,23 +203,6 @@ function monthSales(records: StoredRecord[], key: string) {
     .reduce((sum, record) => sum + safeNumber(record.total), 0);
 }
 
-function serviceSales(records: StoredRecord[]) {
-  const items: { key: ServiceKey; label: string; amount: number }[] = [
-    { key: "uber", label: "Uber", amount: 0 },
-    { key: "demae", label: "出前館", amount: 0 },
-    { key: "rocket", label: "ロケナウ", amount: 0 },
-    { key: "menu", label: "menu", amount: 0 },
-    { key: "other", label: "その他", amount: 0 },
-  ];
-
-  return items
-    .map((item) => ({
-      ...item,
-      amount: records.reduce((sum, record) => sum + safeServiceAmount(record, item.key), 0),
-    }))
-    .sort((a, b) => b.amount - a.amount);
-}
-
 function compareText(current: number, previous: number) {
   const diff = current - previous;
   if (previous <= 0) {
@@ -243,6 +224,7 @@ function compareText(current: number, previous: number) {
 export default function PersonalDashboard() {
   const [records, setRecords] = useState<StoredRecord[]>([]);
   const [activeUser, setActiveUser] = useState<UbalogUser | null>(null);
+  const [deviceId, setDeviceId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(todayIsoDate());
@@ -254,6 +236,7 @@ export default function PersonalDashboard() {
       ensureActiveUserFromProfile(profile);
       const user = getActiveUser();
       setActiveUser(user);
+      setDeviceId(getDeviceId());
       setDisplayName(getDisplayNameFromProfileOrUser(profile, user));
       const localRecords = loadRecords();
       setRecords(localRecords);
@@ -284,10 +267,10 @@ export default function PersonalDashboard() {
 
   const personalRecords = useMemo(() => {
     const ownRecords = activeUser
-      ? records.filter((record) => recordBelongsToUser(record, activeUser))
+      ? records.filter((record) => recordBelongsToUser(record, activeUser, deviceId))
       : [];
     return dedupeRecords(ownRecords);
-  }, [activeUser, records]);
+  }, [activeUser, deviceId, records]);
 
   const monthPrefix = monthKey(currentMonth);
   const monthRecords = useMemo(
@@ -307,17 +290,6 @@ export default function PersonalDashboard() {
   const calendarDays = useMemo(() => buildCalendarDays(currentMonth), [currentMonth]);
   const selectedRecord = monthMap.get(selectedDate) ?? null;
   const bestRecord = [...monthRecords].sort((a, b) => safeNumber(b.total) - safeNumber(a.total))[0] ?? null;
-  const monthlySales = useMemo(
-    () =>
-      [0, -1, -2].map((diff) => {
-        const range = monthRange(currentMonth, diff);
-        return {
-          label: range.label,
-          amount: monthSales(personalRecords, range.key),
-        };
-      }),
-    [currentMonth, personalRecords]
-  );
   const monthTotal = monthSales(personalRecords, monthPrefix);
   const previousMonthTotal = monthSales(personalRecords, previousMonthKeyFrom(currentMonth));
   const monthCompare = compareText(monthTotal, previousMonthTotal);
@@ -325,7 +297,6 @@ export default function PersonalDashboard() {
     (record) => safeNumber(record.total) > 0 || safeNumber(record.workMinutes) > 0
   ).length;
   const dailyAverage = activeDays > 0 ? Math.floor(monthTotal / activeDays) : 0;
-  const services = serviceSales(monthRecords);
 
   const changeMonth = (diff: number) => {
     const next = nextMonthDate(currentMonth, diff);
@@ -378,7 +349,6 @@ export default function PersonalDashboard() {
           />
 
           <BestDayCard record={bestRecord} />
-          <ServiceSalesCard services={services} monthTotal={monthTotal} />
 
           <section className="rounded-2xl bg-white p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between">
@@ -463,7 +433,6 @@ export default function PersonalDashboard() {
           </section>
 
           <MonthlyTable records={monthRecords} onSelectDate={setSelectedDate} />
-          <MonthlySalesSummary items={monthlySales} />
           <RocketNowStatsCard records={personalRecords as UbalogStoredRecord[]} />
         </>
       ) : (
@@ -603,43 +572,6 @@ function BestDayCard({ record }: { record: StoredRecord | null }) {
   );
 }
 
-function ServiceSalesCard({
-  services,
-  monthTotal,
-}: {
-  services: { key: ServiceKey; label: string; amount: number }[];
-  monthTotal: number;
-}) {
-  const maxAmount = Math.max(...services.map((service) => service.amount), 1);
-
-  return (
-    <section className="rounded-2xl bg-white p-4 shadow-sm">
-      <div className="text-sm font-black text-gray-900">サービス別売上</div>
-      <div className="mt-3 space-y-2">
-        {services.map((service) => (
-          <div key={service.key} className="min-w-0">
-            <div className="flex items-center justify-between gap-3 text-xs font-bold">
-              <span className="text-gray-600">{service.label}</span>
-              <span className={service.amount > 0 ? "text-gray-900" : "text-gray-400"}>
-                {formatCurrency(service.amount)}
-              </span>
-            </div>
-            <div className="mt-1 h-2 overflow-hidden rounded-full bg-gray-100">
-              <div
-                className="h-full rounded-full bg-green-500"
-                style={{ width: `${Math.round((service.amount / maxAmount) * 100)}%` }}
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-3 text-right text-[11px] font-bold text-gray-400">
-        合計 {formatCurrency(monthTotal)}
-      </div>
-    </section>
-  );
-}
-
 function MiniInfo({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-2xl bg-gray-50 px-3 py-3">
@@ -727,7 +659,7 @@ function MonthlyTable({
 }) {
   return (
     <section className="rounded-2xl bg-white p-4 shadow-sm">
-      <div className="text-lg font-bold text-gray-900">月間売上メモ</div>
+      <div className="text-lg font-bold text-gray-900">日別メモ</div>
       {records.length === 0 ? (
         <div className="mt-3 rounded-xl bg-gray-50 px-4 py-8 text-center text-sm text-gray-500">
           この月の記録はありません
@@ -761,28 +693,6 @@ function MonthlyTable({
           ))}
         </div>
       )}
-    </section>
-  );
-}
-
-function MonthlySalesSummary({
-  items,
-}: {
-  items: { label: string; amount: number }[];
-}) {
-  return (
-    <section className="rounded-2xl bg-white p-4 shadow-sm">
-      <div className="text-lg font-bold text-gray-900">月間売上</div>
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        {items.map((item) => (
-          <div key={item.label} className="min-w-0 rounded-2xl bg-gray-50 px-2 py-3 text-center">
-            <div className="text-xs font-bold text-gray-500">{item.label}</div>
-            <div className="mt-1 truncate text-sm font-black text-gray-900">
-              {formatCurrency(item.amount)}
-            </div>
-          </div>
-        ))}
-      </div>
     </section>
   );
 }

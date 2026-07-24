@@ -1,15 +1,13 @@
 ﻿"use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import AppHeader from "@/components/AppHeader";
 import BottomMenu from "@/components/BottomMenu";
 import OnboardingCard from "@/components/OnboardingCard";
 import CongratsOverlay from "@/components/CongratsOverlay";
-import SaveButton from "@/components/SaveButton";
 import Toast from "@/components/Toast";
-import RocketNowDailyScanGuide from "@/components/RocketNowDailyScanGuide";
 import RocketNowBulkImportPanel from "@/components/RocketNowBulkImportPanel";
 import RecordGoalCalendar from "@/components/RecordGoalCalendar";
 import RecordStatsGoalsPanel from "@/components/RecordStatsGoalsPanel";
@@ -35,6 +33,7 @@ import {
 } from "@/lib/users";
 import {
   fetchSharedRecords,
+  getDeviceId,
   mergeRecords,
   saveRecordWithSync,
   type SharedRecord,
@@ -59,6 +58,8 @@ type CongratsState = {
 type StoredRecord = {
   date: string;
   userId?: string;
+  ownerId?: string;
+  deviceId?: string;
   displayName?: string;
   name?: string;
   rankingName?: string;
@@ -68,6 +69,7 @@ type StoredRecord = {
   area?: string;
   comment?: string;
   hidden?: boolean;
+  isTestData?: boolean;
   total: number;
   ranking: boolean;
   hourly: number;
@@ -252,8 +254,20 @@ function recordTime(record: StoredRecord) {
 
 function latestRecordForDate(records: StoredRecord[], targetDate: string) {
   return records
-    .filter((item) => item.date === targetDate && (item as StoredRecord & { hidden?: boolean }).hidden !== true)
+    .filter((item) => item.date === targetDate && item.hidden !== true)
     .sort((a, b) => recordTime(b) - recordTime(a))[0];
+}
+
+function isOwnEditableRecord(
+  record: StoredRecord,
+  currentDeviceId: string,
+  currentUserId?: string
+) {
+  if (record.hidden === true || record.isTestData === true) return false;
+  if (record.deviceId && record.deviceId === currentDeviceId) return true;
+  if (currentUserId && record.userId && record.userId === currentUserId) return true;
+  if (currentUserId && record.ownerId && record.ownerId === currentUserId) return true;
+  return false;
 }
 
 function serviceValue(record: StoredRecord, key: keyof StoredRecord["services"]) {
@@ -323,8 +337,6 @@ function roundTimeToFiveMinutes(value: string) {
 export default function RecordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const rocketBulkPanelRef = useRef<HTMLDivElement | null>(null);
-
   const [date, setDate] = useState(todayIsoDate());
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
@@ -377,6 +389,7 @@ export default function RecordForm() {
       const localRecords = loadRecords();
       const profile = loadProfile();
       const activeUser = ensureActiveUserFromProfile(profile);
+      const currentDeviceId = getDeviceId();
       let records = localRecords;
 
       try {
@@ -391,7 +404,10 @@ export default function RecordForm() {
 
       if (!active) return;
 
-      const current = latestRecordForDate(records, date);
+      const ownRecords = records.filter((record) =>
+        isOwnEditableRecord(record, currentDeviceId, activeUser?.id)
+      );
+      const current = latestRecordForDate(ownRecords, date);
       setRecordCount(records.length);
       setRecordGuideDismissed(readStorageBoolean(RECORD_GUIDE_DISMISSED_KEY));
       const storedName =
@@ -554,13 +570,6 @@ export default function RecordForm() {
     return clampNumber(end - start - rest, 0, MAX_WORK_MINUTES);
   }, [startTime, endTime, breakTime]);
 
-  const workText = useMemo(() => {
-    if (!startTime || !endTime || workMinutes === 0) return "-";
-    const h = Math.floor(workMinutes / 60);
-    const m = workMinutes % 60;
-    return `${h}:${String(m).padStart(2, "0")}`;
-  }, [endTime, startTime, workMinutes]);
-
   const dailyGoalAmount = useMemo(() => {
     if (typeof window === "undefined") return 0;
     const plan = getMonthlyGoal(monthKeyFromDate(date));
@@ -578,24 +587,12 @@ export default function RecordForm() {
     setRocketBulkLaunchToken(Date.now());
   };
 
-  const totalDeliveriesInput =
-    deliveriesFromInput(uberCount) +
-    deliveriesFromInput(demaeCount) +
-    deliveriesFromInput(menuCount) +
-    deliveriesFromInput(rocketCount) +
-    deliveriesFromInput(otherCount);
-  const savePreview =
-    total > 0
-      ? `保存内容 ${formatCurrency(total)} / ${totalDeliveriesInput.toLocaleString()}件 / 稼働${workText}`
-      : "売上を入力してください";
-
   const handleSave = () => {
     if (saving) return;
 
     const now = new Date().toISOString();
     const records = loadRecords();
-    const existing = records.find((item) => item.date === date);
-    const isFirstRecordSave = records.length === 0 && !existing;
+    const currentDeviceId = getDeviceId();
     const currentProfile = loadProfile();
     const safeName = cleanText(profileName, MAX_NAME_LENGTH);
     const safeComment = cleanText(comment, MAX_COMMENT_LENGTH);
@@ -630,6 +627,10 @@ export default function RecordForm() {
       prefecture,
       area: profileArea,
     });
+    const existing = records.find((item) =>
+      item.date === date && isOwnEditableRecord(item, currentDeviceId, activeUser.id)
+    );
+    const isFirstRecordSave = records.length === 0 && !existing;
     setActiveUser(activeUser);
     const nextProfile: Profile = {
       ...currentProfile,
@@ -644,6 +645,8 @@ export default function RecordForm() {
     const newRecord: StoredRecord = {
       date,
       userId: activeUser.id,
+      ownerId: activeUser.id,
+      deviceId: currentDeviceId,
       name: safeName || activeUser.name || profileDisplayName(nextProfile),
       prefecture: nextProfile.prefecture,
       region: nextProfile.region,
@@ -661,7 +664,9 @@ export default function RecordForm() {
       updatedAt: now,
     };
 
-    const filtered = records.filter((item) => item.date !== date);
+    const filtered = records.filter(
+      (item) => !(item.date === date && isOwnEditableRecord(item, currentDeviceId, activeUser.id))
+    );
     const next = [newRecord, ...filtered].sort((a, b) =>
       a.date < b.date ? 1 : -1
     );
@@ -811,46 +816,61 @@ export default function RecordForm() {
 
         <div className="rounded-2xl bg-white p-4 shadow-sm">
 
-          <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
-            <span>開始</span>
-            <input
-              type="time"
-              value={startTime}
-              step={300}
-              onChange={(e) => setStartTime(roundTimeToFiveMinutes(e.target.value))}
-              placeholder="--:--"
-              className={`rounded-md border px-2 py-1 ${startTime ? "" : "text-gray-400"}`}
-            />
+          <div className="grid grid-cols-[1fr_1fr_1fr_1.15fr] gap-1.5 text-xs text-gray-700">
+            <label className="min-w-0">
+              <span className="mb-1 block font-bold">開始</span>
+              <input
+                type="time"
+                value={startTime}
+                step={300}
+                onChange={(e) => setStartTime(roundTimeToFiveMinutes(e.target.value))}
+                placeholder="--:--"
+                className={`h-10 w-full min-w-0 rounded-lg border px-1.5 text-xs ${startTime ? "" : "text-gray-400"}`}
+              />
+            </label>
 
-            <span>終了</span>
-            <input
-              type="time"
-              value={endTime}
-              step={300}
-              onChange={(e) => setEndTime(roundTimeToFiveMinutes(e.target.value))}
-              placeholder="--:--"
-              className={`rounded-md border px-2 py-1 ${endTime ? "" : "text-gray-400"}`}
-            />
+            <label className="min-w-0">
+              <span className="mb-1 block font-bold">終了</span>
+              <input
+                type="time"
+                value={endTime}
+                step={300}
+                onChange={(e) => setEndTime(roundTimeToFiveMinutes(e.target.value))}
+                placeholder="--:--"
+                className={`h-10 w-full min-w-0 rounded-lg border px-1.5 text-xs ${endTime ? "" : "text-gray-400"}`}
+              />
+            </label>
 
-            <span>休憩</span>
-            <select
-              value={breakTime}
-              onChange={(e) => setBreakTime(e.target.value)}
-              className={`rounded-md border px-2 py-1 ${breakTime ? "" : "text-gray-400"}`}
-            >
-              <option value="">0:00</option>
-              {breakTime &&
-                !BREAK_MINUTE_OPTIONS.includes(parseInt(breakTime, 10)) && (
-                  <option value={breakTime}>
-                    {formatBreakMinutes(parseInt(breakTime, 10))}
+            <label className="min-w-0">
+              <span className="mb-1 block font-bold">休憩</span>
+              <select
+                value={breakTime}
+                onChange={(e) => setBreakTime(e.target.value)}
+                className={`h-10 w-full min-w-0 rounded-lg border px-1 text-xs ${breakTime ? "" : "text-gray-400"}`}
+              >
+                <option value="">0:00</option>
+                {breakTime &&
+                  !BREAK_MINUTE_OPTIONS.includes(parseInt(breakTime, 10)) && (
+                    <option value={breakTime}>
+                      {formatBreakMinutes(parseInt(breakTime, 10))}
+                    </option>
+                  )}
+                {BREAK_MINUTE_OPTIONS.map((minutes) => (
+                  <option key={minutes} value={String(minutes)}>
+                    {formatBreakMinutes(minutes)}
                   </option>
-                )}
-              {BREAK_MINUTE_OPTIONS.map((minutes) => (
-                <option key={minutes} value={String(minutes)}>
-                  {formatBreakMinutes(minutes)}
-                </option>
-              ))}
-            </select>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="mt-5 h-10 min-w-0 rounded-xl bg-green-600 px-2 text-xs font-black text-white shadow-sm active:bg-green-700 disabled:bg-gray-300"
+            >
+              保存する
+            </button>
           </div>
 
           <div className="mt-4 space-y-3">
@@ -869,9 +889,21 @@ export default function RecordForm() {
                   title="ロケナウスキャン"
                   aria-label="ロケナウスキャン"
                   onClick={openRocketBulkImport}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-green-200 bg-green-50 text-lg font-black text-green-700 active:bg-green-100"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600 active:bg-blue-100"
                 >
-                  📷
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-5 w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2.4"
+                  >
+                    <path d="M14.5 4.5 16 7h3a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3l1.5-2.5h5Z" />
+                    <circle cx="12" cy="13" r="3.5" />
+                  </svg>
                 </button>
               }
             />
@@ -939,30 +971,26 @@ export default function RecordForm() {
         )}
 
         <div className="mt-4 space-y-3">
-          <RocketNowDailyScanGuide />
-          <div ref={rocketBulkPanelRef}>
-            <RocketNowBulkImportPanel
-              selectedDate={date}
-              profile={{
-                name: profileName.trim() || getAnonymousDisplayName(),
-                prefecture,
-                area: profileArea,
-              }}
-              onCurrentDateImported={({ amount, deliveries }) => {
-                setRocket(String(amount));
-                setRocketCount(String(deliveries));
-              }}
-              onSelectDate={setDate}
-              launchToken={rocketBulkLaunchToken}
-            />
-          </div>
+          <RocketNowBulkImportPanel
+            selectedDate={date}
+            profile={{
+              name: profileName.trim() || getAnonymousDisplayName(),
+              prefecture,
+              area: profileArea,
+            }}
+            onCurrentDateImported={({ amount, deliveries }) => {
+              setRocket(String(amount));
+              setRocketCount(String(deliveries));
+            }}
+            onSelectDate={setDate}
+            launchToken={rocketBulkLaunchToken}
+          />
           <RocketNowDisplayResetButton />
         </div>
 
         <RecordStatsGoalsPanel />
       </div>
 
-      <SaveButton onClick={handleSave} preview={savePreview} disabled={saving} />
       <BottomMenu />
     </main>
   );
