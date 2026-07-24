@@ -89,9 +89,11 @@ function formatMonthLabel(month: string) {
   return `${Number(month.slice(0, 4))}年${monthNumber}月`;
 }
 
-function formatPlainAmount(amount: number) {
+function formatCalendarAmount(amount: number) {
   if (amount <= 0) return "-";
-  return String(Math.floor(amount));
+  const rounded = Math.floor(amount);
+  if (rounded >= 100000) return `${Math.floor(rounded / 1000)}K`;
+  return rounded.toLocaleString("ja-JP");
 }
 
 function safeNumber(value: unknown) {
@@ -277,36 +279,50 @@ export default function RecordGoalCalendar({
   };
 
   return (
-    <section className="-mx-3 mt-3 overflow-hidden rounded-2xl bg-white p-2 shadow-sm">
-      <div className="flex items-center justify-between gap-2 px-1">
+    <section className="-mx-3 mt-0 overflow-hidden rounded-2xl bg-white p-1.5 shadow-sm">
+      <div className="flex items-center gap-1 px-1">
         <button
           type="button"
           onClick={() => changeMonth(-1)}
-          className="flex h-8 w-8 items-center justify-center rounded-full border border-green-100 text-lg font-black text-green-700"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-green-100 text-base font-black text-green-700"
           aria-label="前月"
         >
           ‹
         </button>
-        <div className="text-sm font-black text-gray-900">{formatMonthLabel(month)}</div>
+        <div className="min-w-0 flex-1 text-center text-sm font-black text-gray-900">
+          {formatMonthLabel(month)}
+        </div>
+        <button
+          type="button"
+          onClick={toggleGoals}
+          className={`h-7 shrink-0 rounded-full px-2.5 text-[11px] font-black active:scale-95 ${
+            showGoals
+              ? "bg-green-600 text-white"
+              : "bg-gray-100 text-gray-600 ring-1 ring-gray-200"
+          }`}
+          aria-label="目標表示切替"
+        >
+          {showGoals ? "目標ON" : "目標OFF"}
+        </button>
         <button
           type="button"
           onClick={() => changeMonth(1)}
-          className="flex h-8 w-8 items-center justify-center rounded-full border border-green-100 text-lg font-black text-green-700"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-green-100 text-base font-black text-green-700"
           aria-label="翌月"
         >
           ›
         </button>
       </div>
 
-      <div className="mt-2">
-        <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[11px] font-black tracking-tight text-gray-400">
+      <div className="mt-1.5">
+        <div className="mb-0.5 grid grid-cols-7 gap-0.5 text-center text-[10px] font-black tracking-tight text-gray-400">
           {["月", "火", "水", "木", "金", "土", "日"].map((day) => (
             <div key={day}>{day}</div>
           ))}
         </div>
-        <div className="grid grid-cols-7 gap-1">
+        <div className="grid grid-cols-7 gap-0.5">
           {calendarCells.map((date, index) => {
-            if (!date) return <div key={`blank-${index}`} className="min-h-[62px]" />;
+            if (!date) return <div key={`blank-${index}`} className="min-h-[48px]" />;
             const summary = summaries.get(date) ?? emptySummary();
             const target = goals.get(date) ?? 0;
             const isToday = date === today;
@@ -319,7 +335,7 @@ export default function RecordGoalCalendar({
                 onClick={() => {
                   onSelectDate(date);
                 }}
-                className={`min-h-[62px] min-w-0 rounded-xl border px-1 py-1.5 text-left tracking-tight ${
+                className={`min-h-[48px] min-w-0 rounded-lg border px-0.5 py-1 text-left tracking-tight ${
                   isSelected
                     ? "border-green-600 bg-green-50 ring-2 ring-green-100"
                     : achieved
@@ -327,32 +343,21 @@ export default function RecordGoalCalendar({
                     : "border-gray-100 bg-white"
                 } ${isToday ? "outline outline-2 outline-offset-0 outline-amber-400" : ""}`}
               >
-                <div className={`text-[12px] font-black leading-tight ${isToday ? "text-amber-700" : "text-gray-900"}`}>
+                <div className={`text-[11px] font-black leading-none ${isToday ? "text-amber-700" : "text-gray-900"}`}>
                   {Number(date.slice(8, 10))}
                 </div>
                 {showGoals && (
-                  <div className="mt-1 whitespace-nowrap text-[9px] font-black leading-tight text-blue-600">
-                    {target > 0 ? formatPlainAmount(target) : "-"}
+                  <div className="mt-0.5 whitespace-nowrap text-[10px] font-black leading-tight text-blue-600">
+                    {target > 0 ? formatCalendarAmount(target) : "-"}
                   </div>
                 )}
-                <div className="whitespace-nowrap text-[9px] font-black leading-tight text-green-700">
-                  {summary.total > 0 ? formatPlainAmount(summary.total) : "0"}
+                <div className="whitespace-nowrap text-[10px] font-black leading-tight text-green-700">
+                  {summary.total > 0 ? formatCalendarAmount(summary.total) : "0"}
                 </div>
               </button>
             );
           })}
         </div>
-      </div>
-
-      <div className="mt-2 flex justify-center">
-        <button
-          type="button"
-          onClick={toggleGoals}
-          className="rounded-full bg-green-50 px-4 py-2 text-xs font-black text-green-700 ring-1 ring-green-100 active:bg-green-100"
-          aria-label="目標表示切替"
-        >
-          {showGoals ? "目標表示 ON" : "目標表示 OFF"}
-        </button>
       </div>
     </section>
   );

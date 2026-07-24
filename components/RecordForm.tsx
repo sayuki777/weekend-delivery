@@ -687,7 +687,19 @@ export default function RecordForm() {
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-[430px] overflow-x-hidden bg-gray-50 pb-24">
-      <AppHeader />
+      <AppHeader
+        centerContent={
+          <input
+            type="text"
+            value={profileName}
+            maxLength={MAX_NAME_LENGTH}
+            onChange={(e) => handleNameChange(e.target.value)}
+            className="h-10 w-full min-w-0 rounded-xl border border-white/25 bg-white px-3 text-sm font-black text-gray-900 outline-none placeholder:text-gray-400 focus:border-white focus:ring-2 focus:ring-white/40"
+            placeholder="表示名入力"
+            aria-label="表示名入力"
+          />
+        }
+      />
       <Toast
         message={toastMessage || (isEditing ? "更新しました" : "保存しました")}
         show={showToast}
@@ -700,17 +712,10 @@ export default function RecordForm() {
         />
       )}
 
-      <div className="sticky top-16 z-20 border-b bg-white px-4 pb-3 pt-3">
-        <div className="grid grid-cols-[1.45fr_1fr_1fr] gap-2">
-          <input
-            type="text"
-            value={profileName}
-            maxLength={MAX_NAME_LENGTH}
-            onChange={(e) => handleNameChange(e.target.value)}
-            className="h-10 min-w-0 rounded-xl border border-yellow-200 bg-yellow-50 px-2 text-[13px] font-bold outline-none placeholder:text-yellow-500/60 focus:border-green-500 focus:ring-2 focus:ring-green-100"
-            placeholder="表示名入力"
-            aria-label="表示名入力"
-          />
+      <div className="sticky top-16 z-20 border-b bg-white px-4 pb-3 pt-2">
+        <RecordGoalCalendar selectedDate={date} onSelectDate={setDate} />
+
+        <div className="mt-2 grid grid-cols-2 gap-2">
           <select
             value={prefecture}
             onChange={(e) => handlePrefectureChange(e.target.value)}
@@ -733,8 +738,6 @@ export default function RecordForm() {
             aria-label="エリア"
           />
         </div>
-
-        <RecordGoalCalendar selectedDate={date} onSelectDate={setDate} />
       </div>
 
       <div className="px-4 py-4 pb-[calc(14rem+env(safe-area-inset-bottom))]">
