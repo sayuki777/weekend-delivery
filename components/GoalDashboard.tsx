@@ -101,8 +101,8 @@ function buildCalendarCells(month: string) {
   const dates = datesInMonth(month);
   const [year, monthNumber] = month.split("-").map(Number);
   const firstDay = new Date(year, monthNumber - 1, 1);
-  const mondayOffset = (firstDay.getDay() + 6) % 7;
-  const cells: (string | null)[] = Array.from({ length: mondayOffset }, () => null);
+  const sundayOffset = firstDay.getDay();
+  const cells: (string | null)[] = Array.from({ length: sundayOffset }, () => null);
   cells.push(...dates);
   while (cells.length % 7 !== 0) cells.push(null);
   return cells;
@@ -299,7 +299,7 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
             <span className="text-green-700">緑: 売上</span>
           </div>
           <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[10px] font-black text-gray-500">
-            {["月", "火", "水", "木", "金", "土", "日"].map((day) => (
+            {["日", "月", "火", "水", "木", "金", "土"].map((day) => (
               <div key={day}>{day}</div>
             ))}
           </div>

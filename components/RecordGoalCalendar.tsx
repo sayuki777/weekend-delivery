@@ -44,6 +44,8 @@ type Profile = {
 
 type DaySummary = {
   total: number;
+  workMinutes: number;
+  deliveries: number;
 };
 
 const FILTER_BUTTONS: { key: SalesFilterKey; label: string }[] = [
@@ -89,8 +91,8 @@ function datesInMonth(month: string) {
 function buildCalendarCells(month: string) {
   const dates = datesInMonth(month);
   const firstDay = dateFromIso(`${month}-01`);
-  const mondayOffset = (firstDay.getDay() + 6) % 7;
-  const cells: (string | null)[] = Array.from({ length: mondayOffset }, () => null);
+  const sundayOffset = firstDay.getDay();
+  const cells: (string | null)[] = Array.from({ length: sundayOffset }, () => null);
   cells.push(...dates);
   while (cells.length % 7 !== 0) cells.push(null);
   return cells;
@@ -108,13 +110,34 @@ function formatCalendarAmount(amount: number) {
   return rounded.toLocaleString("ja-JP");
 }
 
+function formatCurrency(amount: number) {
+  return `￥${Math.max(0, Math.floor(amount)).toLocaleString("ja-JP")}`;
+}
+
+function formatMinutes(minutes: number) {
+  const safeMinutes = Math.max(0, Math.floor(minutes));
+  const h = Math.floor(safeMinutes / 60);
+  const m = safeMinutes % 60;
+  return `${h}:${String(m).padStart(2, "0")}`;
+}
+
+function formatHourly(total: number, workMinutes: number) {
+  if (total <= 0 || workMinutes <= 0) return "-";
+  return formatCurrency(total / (workMinutes / 60));
+}
+
+function formatSelectedDateLabel(date: string) {
+  const [, month, day] = date.split("-").map(Number);
+  return `${month}/${day}`;
+}
+
 function safeNumber(value: unknown) {
   const numberValue = Number(value);
   return Number.isFinite(numberValue) && numberValue > 0 ? numberValue : 0;
 }
 
 function emptySummary(): DaySummary {
-  return { total: 0 };
+  return { total: 0, workMinutes: 0, deliveries: 0 };
 }
 
 function loadProfile(): Profile | null {
@@ -162,6 +185,17 @@ function filteredAmount(record: StoredRecord, filter: SalesFilterKey) {
   return safeNumber(record.services?.[filter]?.amount);
 }
 
+function filteredDeliveries(record: StoredRecord, filter: SalesFilterKey) {
+  if (filter !== "total") return safeNumber(record.services?.[filter]?.deliveries);
+  return (
+    safeNumber(record.services?.uber?.deliveries) +
+    safeNumber(record.services?.demae?.deliveries) +
+    safeNumber(record.services?.menu?.deliveries) +
+    safeNumber(record.services?.rocket?.deliveries) +
+    safeNumber(record.services?.other?.deliveries)
+  );
+}
+
 function aggregateByDate(records: StoredRecord[], month: string, filter: SalesFilterKey) {
   const map = new Map<string, DaySummary>();
   for (const record of records) {
@@ -170,6 +204,8 @@ function aggregateByDate(records: StoredRecord[], month: string, filter: SalesFi
     }
     const current = map.get(record.date) ?? emptySummary();
     current.total += filteredAmount(record, filter);
+    current.workMinutes += safeNumber(record.workMinutes);
+    current.deliveries += filteredDeliveries(record, filter);
     map.set(record.date, current);
   }
   return map;
@@ -246,10 +282,7 @@ export default function RecordGoalCalendar({
   }, []);
 
   const personalRecords = useMemo(
-    () =>
-      activeUser
-        ? records.filter((record) => recordBelongsToUser(record, activeUser, deviceId))
-        : [],
+    () => records.filter((record) => recordBelongsToUser(record, activeUser, deviceId)),
     [activeUser, deviceId, records]
   );
   const summaries = useMemo(
@@ -257,6 +290,7 @@ export default function RecordGoalCalendar({
     [month, personalRecords, salesFilter]
   );
   const calendarCells = useMemo(() => buildCalendarCells(month), [month]);
+  const selectedSummary = summaries.get(selectedDate) ?? emptySummary();
 
   const updateFilter = (key: SalesFilterKey) => {
     setSalesFilter(key);
@@ -312,7 +346,7 @@ export default function RecordGoalCalendar({
 
       <div className="mt-1">
         <div className="mb-0.5 grid grid-cols-7 gap-0.5 text-center text-[10px] font-black tracking-tight text-gray-400">
-          {["月", "火", "水", "木", "金", "土", "日"].map((day) => (
+          {["日", "月", "火", "水", "木", "金", "土"].map((day) => (
             <div key={day}>{day}</div>
           ))}
         </div>
@@ -326,9 +360,7 @@ export default function RecordGoalCalendar({
               <button
                 key={date}
                 type="button"
-                onClick={() => {
-                  onSelectDate(date);
-                }}
+                onClick={() => onSelectDate(date)}
                 className={`min-h-[52px] min-w-0 rounded-lg border px-1 py-1 text-left tracking-tight ${
                   isSelected
                     ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
@@ -347,6 +379,21 @@ export default function RecordGoalCalendar({
             );
           })}
         </div>
+      </div>
+
+      <div className="mt-1.5 overflow-hidden rounded-xl bg-gray-50 px-2 py-1.5 text-[10px] font-black text-gray-700">
+        {selectedSummary.total > 0 || selectedSummary.deliveries > 0 || selectedSummary.workMinutes > 0 ? (
+          <div className="truncate whitespace-nowrap">
+            {formatSelectedDateLabel(selectedDate)}　売上 {formatCurrency(selectedSummary.total)}　件数{" "}
+            {selectedSummary.deliveries.toLocaleString("ja-JP")}件　時給{" "}
+            {formatHourly(selectedSummary.total, selectedSummary.workMinutes)}　稼働{" "}
+            {formatMinutes(selectedSummary.workMinutes)}
+          </div>
+        ) : (
+          <div className="truncate whitespace-nowrap">
+            {formatSelectedDateLabel(selectedDate)}　この日の記録はまだありません
+          </div>
+        )}
       </div>
     </section>
   );
