@@ -18,6 +18,7 @@ type StoredRecord = {
   workMinutes?: number;
   services?: Partial<Record<ServiceKey, { amount?: number; deliveries?: number }>>;
   hidden?: boolean;
+  isTestData?: boolean;
   updatedAt?: string;
 };
 
@@ -33,16 +34,8 @@ type DaySummary = {
   total: number;
   workMinutes: number;
   deliveries: number;
-  services: Record<ServiceKey, number>;
 };
 
-const SERVICE_LABELS: { key: ServiceKey; label: string }[] = [
-  { key: "uber", label: "Uber" },
-  { key: "rocket", label: "ロケット" },
-  { key: "demae", label: "出前館" },
-  { key: "menu", label: "menu" },
-  { key: "other", label: "その他" },
-];
 const MAX_DAILY_TARGET = 100000;
 
 function toIsoDate(date: Date) {
@@ -61,12 +54,14 @@ function formatMonthLabel(date: Date) {
 }
 
 function formatCurrency(amount: number) {
-  return `¥${Math.max(0, Math.floor(amount)).toLocaleString()}`;
+  return `¥${Math.max(0, Math.floor(amount)).toLocaleString("ja-JP")}`;
 }
 
-function formatShortCurrency(amount: number) {
-  if (amount <= 0) return "-";
-  return String(Math.floor(amount));
+function formatShortAmount(amount: number) {
+  if (amount <= 0) return "";
+  const rounded = Math.floor(amount);
+  if (rounded >= 100000) return `${Math.floor(rounded / 1000)}K`;
+  return rounded.toLocaleString("ja-JP");
 }
 
 function formatMinutes(minutes: number) {
@@ -121,21 +116,19 @@ function goalMapFromPlan(plan: MonthlyGoalPlan | null) {
   return map;
 }
 
-function monthlyTargetFromGoals(plan: MonthlyGoalPlan | null) {
-  return [...goalMapFromPlan(plan).values()].reduce((sum, amount) => sum + amount, 0);
-}
-
 function createPlanWithDailyGoals(
   month: string,
   current: MonthlyGoalPlan | null,
   goals: Map<string, number>
 ): MonthlyGoalPlan {
   const now = new Date().toISOString();
-  const dailyGoals: DailyGoal[] = datesInMonth(month).map((date) => ({
-    date,
-    targetAmount: clampTarget(goals.get(date) ?? 0),
-    updatedAt: now,
-  })).filter((goal) => goal.targetAmount > 0);
+  const dailyGoals: DailyGoal[] = datesInMonth(month)
+    .map((date) => ({
+      date,
+      targetAmount: clampTarget(goals.get(date) ?? 0),
+      updatedAt: now,
+    }))
+    .filter((goal) => goal.targetAmount > 0);
 
   return {
     month,
@@ -147,18 +140,12 @@ function createPlanWithDailyGoals(
 }
 
 function emptySummary(date: string): DaySummary {
-  return {
-    date,
-    total: 0,
-    workMinutes: 0,
-    deliveries: 0,
-    services: { uber: 0, demae: 0, menu: 0, rocket: 0, other: 0 },
-  };
+  return { date, total: 0, workMinutes: 0, deliveries: 0 };
 }
 
 function totalServiceDeliveries(record: StoredRecord) {
-  return SERVICE_LABELS.reduce(
-    (sum, service) => sum + safeNumber(record.services?.[service.key]?.deliveries),
+  return Object.values(record.services ?? {}).reduce(
+    (sum, service) => sum + safeNumber(service?.deliveries),
     0
   );
 }
@@ -168,7 +155,9 @@ function aggregateMonth(records: StoredRecord[], month: string) {
   const map = new Map<string, DaySummary>();
 
   for (const record of records) {
-    if (record.hidden === true || !record.date.startsWith(month)) continue;
+    if (record.hidden === true || record.isTestData === true || !record.date.startsWith(month)) {
+      continue;
+    }
     const key = [
       record.date,
       record.updatedAt ?? "",
@@ -183,9 +172,6 @@ function aggregateMonth(records: StoredRecord[], month: string) {
     current.total += safeNumber(record.total);
     current.workMinutes += safeNumber(record.workMinutes);
     current.deliveries += totalServiceDeliveries(record);
-    for (const service of SERVICE_LABELS) {
-      current.services[service.key] += safeNumber(record.services?.[service.key]?.amount);
-    }
     map.set(record.date, current);
   }
 
@@ -202,58 +188,11 @@ function rateText(total: number, target: number) {
   return `${Math.min(999, Math.floor((total / target) * 100))}%`;
 }
 
-function monthProgressRate(month: string) {
-  const today = new Date();
-  const currentMonth = monthKey(today);
-  const totalDays = daysInMonth(month);
-  if (month < currentMonth) return 100;
-  if (month > currentMonth) return 0;
-  return Math.min(100, Math.floor((today.getDate() / totalDays) * 100));
-}
-
-function remainingDaysFromToday(month: string) {
-  const today = new Date();
-  if (month !== monthKey(today)) return 0;
-  return Math.max(daysInMonth(month) - today.getDate() + 1, 1);
-}
-
-function weekDatesForMonth(month: string) {
-  const today = new Date();
-  const [year, monthNumber] = month.split("-").map(Number);
-  const base =
-    month === monthKey(today)
-      ? today
-      : new Date(year, monthNumber - 1, 1);
-  const mondayOffset = (base.getDay() + 6) % 7;
-  const monday = new Date(base);
-  monday.setDate(base.getDate() - mondayOffset);
-
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    return toIsoDate(date);
-  }).filter((date) => date.startsWith(month));
-}
-
-function progressRateForDates(dates: string[]) {
-  if (dates.length === 0) return 0;
-  const today = toIsoDate(new Date());
-  if (dates.every((date) => date < today)) return 100;
-  if (dates.every((date) => date > today)) return 0;
-  const elapsed = dates.filter((date) => date <= today).length;
-  return Math.min(100, Math.floor((elapsed / dates.length) * 100));
-}
-
-function remainingDaysFromDates(dates: string[]) {
-  const today = toIsoDate(new Date());
-  return dates.filter((date) => date >= today).length;
-}
-
 function supportComment(target: number, actual: number) {
-  if (target <= 0) return "今日の目標を入れてみよう";
-  if (actual >= target) return "達成！いい感じです";
-  if (actual > 0) return "あと少しずつ積み上げよう";
-  return "今日の1件からスタートしよう";
+  if (target <= 0) return "まずは1日の目標を入れてみよう";
+  if (actual >= target) return "目標達成。いいペースです";
+  if (actual > 0) return "少しずつ積み上がっています";
+  return "今日の1件から始めよう";
 }
 
 export default function GoalDashboard({ records, currentMonth, onChangeMonth }: Props) {
@@ -285,43 +224,10 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
   const summaries = useMemo(() => aggregateMonth(records, month), [month, records]);
   const calendarCells = useMemo(() => buildCalendarCells(month), [month]);
   const monthDates = useMemo(() => datesInMonth(month), [month]);
-  const todaySummary = summaries.get(today) ?? emptySummary(today);
-  const todayTarget = goalMap.get(today) ?? 0;
   const selectedSummary = selectedDate
     ? summaries.get(selectedDate) ?? emptySummary(selectedDate)
     : null;
   const selectedTarget = selectedDate ? goalMap.get(selectedDate) ?? 0 : 0;
-  const monthTarget = monthlyTargetFromGoals(plan);
-  const monthTotal = monthDates.reduce(
-    (sum, date) => sum + (summaries.get(date)?.total ?? 0),
-    0
-  );
-  const weekDates = useMemo(() => weekDatesForMonth(month), [month]);
-  const weekTarget = weekDates.reduce((sum, date) => sum + (goalMap.get(date) ?? 0), 0);
-  const weekTotal = weekDates.reduce(
-    (sum, date) => sum + (summaries.get(date)?.total ?? 0),
-    0
-  );
-  const remainingWeekAmount = Math.max(weekTarget - weekTotal, 0);
-  const weekRemainingDays = remainingDaysFromDates(weekDates);
-  const neededWeekDailyAmount =
-    weekTarget > 0 && weekRemainingDays > 0 && remainingWeekAmount > 0
-      ? Math.ceil(remainingWeekAmount / weekRemainingDays)
-      : 0;
-  const remainingMonthAmount = Math.max(monthTarget - monthTotal, 0);
-  const remainingDays = remainingDaysFromToday(month);
-  const neededDailyAmount =
-    month === today.slice(0, 7) && monthTarget > 0
-      ? monthTotal >= monthTarget
-        ? 0
-        : Math.ceil(remainingMonthAmount / remainingDays)
-      : 0;
-
-  const openDetail = (date: string) => {
-    setSelectedDate(date);
-    setDetailTargetInput(String(goalMap.get(date) ?? ""));
-    setDetailMessage("");
-  };
 
   const applyBulkGoals = () => {
     const amount = parseAmount(bulkInput);
@@ -334,12 +240,19 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
     setBulkMessage("目標を入れました");
   };
 
+  const openDetail = (date: string) => {
+    setSelectedDate(date);
+    setDetailTargetInput(String(goalMap.get(date) ?? ""));
+    setDetailMessage("");
+  };
+
   const saveDetailGoal = () => {
     if (!selectedDate) return;
     const amount = parseAmount(detailTargetInput);
     updateDailyGoal(month, selectedDate, amount);
     const nextGoals = new Map(goalMap);
-    nextGoals.set(selectedDate, amount);
+    if (amount > 0) nextGoals.set(selectedDate, amount);
+    else nextGoals.delete(selectedDate);
     const nextPlan = createPlanWithDailyGoals(month, plan, nextGoals);
     setPlan(nextPlan);
     setDetailTargetInput(amount > 0 ? String(amount) : "");
@@ -359,7 +272,7 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
 
   return (
     <div className="space-y-3">
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
+      <section className="rounded-2xl bg-white p-3 shadow-sm">
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
@@ -367,7 +280,7 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
             className="flex h-9 w-9 items-center justify-center rounded-full border border-green-200 text-lg font-bold text-green-700"
             aria-label="前月"
           >
-            ‹
+            {"<"}
           </button>
           <div className="text-sm font-black text-gray-900">{formatMonthLabel(currentMonth)}</div>
           <button
@@ -376,97 +289,68 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
             className="flex h-9 w-9 items-center justify-center rounded-full border border-green-200 text-lg font-bold text-green-700"
             aria-label="翌月"
           >
-            ›
+            {">"}
           </button>
         </div>
 
-        <div className="mt-3 rounded-2xl bg-green-50 px-3 py-3">
-          <div className="text-xs font-black text-green-800">今日の目標</div>
-          {todayTarget > 0 ? (
-            <div className="mt-1 text-xs font-bold leading-5 text-green-900">
-              目標 {formatCurrency(todayTarget)} / 売上 {formatCurrency(todaySummary.total)}
-              <br />
-              あと {formatCurrency(Math.max(todayTarget - todaySummary.total, 0))}
-            </div>
-          ) : (
-            <div className="mt-1 text-xs font-bold text-green-900">
-              今日の目標を入れてみよう
-            </div>
-          )}
+        <div className="-mx-2 mt-3">
+          <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-black">
+            <span className="text-blue-600">青: 目標</span>
+            <span className="text-green-700">緑: 売上</span>
+          </div>
+          <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[10px] font-black text-gray-500">
+            {["月", "火", "水", "木", "金", "土", "日"].map((day) => (
+              <div key={day}>{day}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-0.5">
+            {calendarCells.map((date, index) => {
+              if (!date) return <div key={`blank-${index}`} className="min-h-[58px]" />;
+              const summary = summaries.get(date) ?? emptySummary(date);
+              const target = goalMap.get(date) ?? 0;
+              const achieved = target > 0 && summary.total >= target;
+              const isToday = date === today;
+              const isSelected = date === selectedDate;
+              return (
+                <button
+                  key={date}
+                  type="button"
+                  onClick={() => openDetail(date)}
+                  className={`min-h-[58px] min-w-0 rounded-lg border px-1 py-1 text-left ${
+                    isSelected
+                      ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
+                      : achieved
+                        ? "border-green-200 bg-green-50"
+                        : "border-gray-100 bg-white"
+                  } ${isToday ? "outline outline-2 outline-amber-400" : ""}`}
+                >
+                  <div className={`text-[13px] font-black leading-none ${isToday ? "text-amber-700" : "text-gray-900"}`}>
+                    {Number(date.slice(8, 10))}
+                  </div>
+                  <div className="mt-1 whitespace-nowrap text-[11px] font-black leading-tight text-blue-600">
+                    {formatShortAmount(target)}
+                  </div>
+                  <div className="whitespace-nowrap text-[11px] font-black leading-tight text-green-700">
+                    {formatShortAmount(summary.total)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </section>
 
-      <section className="rounded-2xl bg-white p-3 shadow-sm">
-        <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-black">
-          <div className="text-blue-600">青: 目標</div>
-          <div className="text-green-700">緑: 売上</div>
-        </div>
-        <div className="mb-2 grid grid-cols-7 gap-1 text-center text-[10px] font-black text-gray-500">
-          {["月", "火", "水", "木", "金", "土", "日"].map((day) => (
-            <div key={day}>{day}</div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 gap-1">
-          {calendarCells.map((date, index) => {
-            if (!date) return <div key={`blank-${index}`} className="aspect-[0.82]" />;
-            const summary = summaries.get(date) ?? emptySummary(date);
-            const target = goalMap.get(date) ?? 0;
-            const achieved = target > 0 && summary.total >= target;
-            const isFuture = date > today;
-            return (
-              <button
-                key={date}
-                type="button"
-                onClick={() => openDetail(date)}
-                className={`min-w-0 rounded-lg border px-1 py-1 text-left ${
-                  achieved
-                    ? "border-green-200 bg-green-50"
-                    : isFuture
-                    ? "border-gray-100 bg-gray-50 text-gray-400"
-                    : "border-gray-100 bg-white"
-                }`}
-              >
-                <div className="text-[10px] font-black">{Number(date.slice(8, 10))}</div>
-                <div className="mt-0.5 whitespace-nowrap text-[9px] font-black leading-tight text-blue-600">
-                  {target > 0 ? formatShortCurrency(target) : "-"}
-                </div>
-                <div className="whitespace-nowrap text-[9px] font-black leading-tight text-green-700">
-                  {summary.total > 0 ? formatShortCurrency(summary.total) : "0"}
-                </div>
-              </button>
-            );
-          })}
-        </div>
         <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2 text-xs font-black text-gray-700">
-          {supportComment(todayTarget, todaySummary.total)}
+          {supportComment(goalMap.get(today) ?? 0, summaries.get(today)?.total ?? 0)}
         </div>
       </section>
-
-      <GoalProgressSummary
-        weekTarget={weekTarget}
-        weekTotal={weekTotal}
-        weekProgressRate={progressRateForDates(weekDates)}
-        weekRemainingAmount={remainingWeekAmount}
-        neededWeekDailyAmount={neededWeekDailyAmount}
-        isCurrentWeek={weekDates.includes(today)}
-        monthTarget={monthTarget}
-        monthTotal={monthTotal}
-        monthProgressRateValue={monthProgressRate(month)}
-        monthRemainingAmount={remainingMonthAmount}
-        neededMonthDailyAmount={neededDailyAmount}
-        isCurrentMonth={month === today.slice(0, 7)}
-      />
 
       <section className="rounded-2xl bg-white p-4 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="text-sm font-black text-gray-900">とりま入れとく？</div>
+            <div className="text-sm font-black text-gray-900">とりま目標入れとく？</div>
             <div className="mt-1 text-xs font-bold leading-5 text-gray-500">
-              今月の各日に、まとめて1日の目標を入れられます。
+              表示中の月に、まとめて1日の目標を入れられます。
             </div>
-          </div>
-          <div className="shrink-0 rounded-full bg-gray-50 px-2 py-1 text-[10px] font-black text-gray-500">
-            月合計 {formatCurrency(monthTarget)}
           </div>
         </div>
 
@@ -487,14 +371,14 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
             onClick={() => setConfirmBulk(true)}
             className="h-11 shrink-0 rounded-xl bg-green-600 px-3 text-xs font-black text-white active:bg-green-700"
           >
-            1日 {formatCurrency(parseAmount(bulkInput))}で入れる
+            入れる
           </button>
         </div>
 
         {confirmBulk && (
           <div className="mt-3 rounded-xl bg-amber-50 px-3 py-3">
             <div className="text-xs font-bold leading-5 text-amber-800">
-              表示中の月に、1日 {formatCurrency(parseAmount(bulkInput))} の目標をまとめて入れますか？
+              表示中の月に、1日 {formatCurrency(parseAmount(bulkInput))} の目標を入れますか？
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button
@@ -522,11 +406,7 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
         )}
       </section>
 
-      <GoalTable
-        dates={monthDates}
-        goals={goalMap}
-        summaries={summaries}
-      />
+      <GoalTable dates={monthDates} goals={goalMap} summaries={summaries} />
 
       {selectedDate && selectedSummary && (
         <DayDetailSheet
@@ -542,88 +422,6 @@ export default function GoalDashboard({ records, currentMonth, onChangeMonth }: 
         />
       )}
     </div>
-  );
-}
-
-function GoalProgressSummary({
-  weekTarget,
-  weekTotal,
-  weekProgressRate,
-  weekRemainingAmount,
-  neededWeekDailyAmount,
-  isCurrentWeek,
-  monthTarget,
-  monthTotal,
-  monthProgressRateValue,
-  monthRemainingAmount,
-  neededMonthDailyAmount,
-  isCurrentMonth,
-}: {
-  weekTarget: number;
-  weekTotal: number;
-  weekProgressRate: number;
-  weekRemainingAmount: number;
-  neededWeekDailyAmount: number;
-  isCurrentWeek: boolean;
-  monthTarget: number;
-  monthTotal: number;
-  monthProgressRateValue: number;
-  monthRemainingAmount: number;
-  neededMonthDailyAmount: number;
-  isCurrentMonth: boolean;
-}) {
-  const weekAchievementRate = weekTarget > 0 ? Math.floor((weekTotal / weekTarget) * 100) : 0;
-  const monthAchievementRate = monthTarget > 0 ? Math.floor((monthTotal / monthTarget) * 100) : 0;
-
-  return (
-    <section className="rounded-2xl bg-white p-4 shadow-sm">
-      <div className="text-sm font-black text-gray-900">目標状況</div>
-      <div className="mt-3 rounded-2xl bg-green-50 p-3">
-        <div className="text-xs font-black text-green-800">今週の目標状況</div>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <MiniStat label="今週の目標" value={weekTarget > 0 ? formatCurrency(weekTarget) : "-"} />
-          <MiniStat label="今週の売上" value={formatCurrency(weekTotal)} />
-          <MiniStat label="達成率" value={weekTarget > 0 ? `${weekAchievementRate}%` : "-"} />
-          <MiniStat label="週進捗" value={`${weekProgressRate}%`} />
-          <MiniStat label="あと" value={formatCurrency(weekRemainingAmount)} />
-          <MiniStat
-            label="今日から"
-            value={
-              !isCurrentWeek
-                ? "-"
-                : weekTarget > 0 && weekRemainingAmount <= 0
-                ? "達成済み"
-                : weekTarget > 0
-                ? `${formatCurrency(neededWeekDailyAmount)}/日`
-                : "-"
-            }
-          />
-        </div>
-      </div>
-
-      <div className="mt-3 rounded-2xl bg-gray-50 p-3">
-        <div className="text-xs font-black text-gray-700">今月分</div>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <MiniStat label="月間目標" value={monthTarget > 0 ? formatCurrency(monthTarget) : "-"} />
-          <MiniStat label="月間売上" value={formatCurrency(monthTotal)} />
-          <MiniStat label="達成率" value={monthTarget > 0 ? `${monthAchievementRate}%` : "-"} />
-          <MiniStat label="月進捗" value={`${monthProgressRateValue}%`} />
-          <MiniStat label="あと" value={formatCurrency(monthRemainingAmount)} />
-          <MiniStat
-            label="今日から"
-            value={
-              !isCurrentMonth
-                ? "-"
-                : monthTarget > 0 && monthRemainingAmount <= 0
-                ? "達成済み"
-                : monthTarget > 0
-                ? `${formatCurrency(neededMonthDailyAmount)}/日`
-                : "-"
-            }
-          />
-        </div>
-      </div>
-    </section>
   );
 }
 
@@ -677,7 +475,7 @@ function GoalTable({
                       : "-"}
                   </td>
                   <td className="border-b border-gray-100 px-2 py-2 text-right font-bold">
-                    {summary.deliveries.toLocaleString()}件
+                    {summary.deliveries.toLocaleString("ja-JP")}件
                   </td>
                 </tr>
               );
@@ -737,26 +535,13 @@ function DayDetailSheet({
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <MiniStat label="目標" value={target > 0 ? formatCurrency(target) : "目標未設定"} />
+          <MiniStat label="目標" value={target > 0 ? formatCurrency(target) : "未設定"} />
           <MiniStat label="売上" value={formatCurrency(summary.total)} />
           <MiniStat label="達成率" value={rateText(summary.total, target)} />
-          <MiniStat label="目標まであと" value={formatCurrency(remaining)} />
+          <MiniStat label="あと" value={formatCurrency(remaining)} />
           <MiniStat label="稼働時間" value={formatMinutes(summary.workMinutes)} />
           <MiniStat label="時給" value={hourlyAmount > 0 ? formatCurrency(hourlyAmount) : "-"} />
-          <MiniStat label="件数" value={`${summary.deliveries.toLocaleString()}件`} />
-        </div>
-
-        <div className="mt-4 rounded-2xl bg-gray-50 p-3">
-          <div className="text-sm font-black text-gray-900">サービス別売上</div>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {SERVICE_LABELS.map((service) => (
-              <MiniStat
-                key={service.key}
-                label={service.label}
-                value={formatCurrency(summary.services[service.key])}
-              />
-            ))}
-          </div>
+          <MiniStat label="件数" value={`${summary.deliveries.toLocaleString("ja-JP")}件`} />
         </div>
 
         <div className="mt-4 rounded-2xl bg-green-50 p-3">

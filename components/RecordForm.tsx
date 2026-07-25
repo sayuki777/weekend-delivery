@@ -818,7 +818,7 @@ export default function RecordForm() {
 
         <div className="rounded-2xl bg-white p-4 shadow-sm">
 
-          <div className="grid grid-cols-3 gap-2 text-xs text-gray-700">
+          <div className="grid grid-cols-[1fr_1fr_0.78fr_auto] items-end gap-1.5 text-[11px] text-gray-700">
             <label className="min-w-0">
               <span className="mb-1 block font-bold">開始</span>
               <input
@@ -827,7 +827,7 @@ export default function RecordForm() {
                 step={300}
                 onChange={(e) => setStartTime(roundTimeToFiveMinutes(e.target.value))}
                 placeholder="--:--"
-                className={`h-10 w-full min-w-0 rounded-lg border px-1.5 text-xs ${startTime ? "" : "text-gray-400"}`}
+                className={`h-10 w-full min-w-0 rounded-lg border px-1 text-xs ${startTime ? "" : "text-gray-400"}`}
               />
             </label>
 
@@ -839,7 +839,7 @@ export default function RecordForm() {
                 step={300}
                 onChange={(e) => setEndTime(roundTimeToFiveMinutes(e.target.value))}
                 placeholder="--:--"
-                className={`h-10 w-full min-w-0 rounded-lg border px-1.5 text-xs ${endTime ? "" : "text-gray-400"}`}
+                className={`h-10 w-full min-w-0 rounded-lg border px-1 text-xs ${endTime ? "" : "text-gray-400"}`}
               />
             </label>
 
@@ -865,16 +865,15 @@ export default function RecordForm() {
               </select>
             </label>
 
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="h-10 shrink-0 rounded-xl bg-green-600 px-3 text-xs font-black text-white shadow-sm active:bg-green-700 disabled:bg-gray-300"
+            >
+              保存する
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="mt-3 h-12 w-full rounded-2xl bg-green-600 px-4 text-base font-black text-white shadow-sm active:bg-green-700 disabled:bg-gray-300"
-          >
-            保存する
-          </button>
 
           <div className="mt-4 space-y-3">
             <Row company="Uber" value={uber} count={uberCount} onChange={setUber} onCountChange={setUberCount} />

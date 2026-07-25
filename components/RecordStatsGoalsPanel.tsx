@@ -19,6 +19,7 @@ const RECORDS_STORAGE_KEY = "ubalog-records";
 const PROFILE_STORAGE_KEY = "ubalog-profile";
 
 type ServiceKey = "uber" | "demae" | "menu" | "rocket" | "other";
+type PeriodKey = "today" | "yesterday" | "thisWeek" | "lastWeek" | "thisMonth" | "lastMonth";
 
 type StoredRecord = {
   date: string;
@@ -40,10 +41,29 @@ type Profile = {
   name?: string;
   nickname?: string;
   rankingName?: string;
+  prefecture?: string;
+  region?: string;
+  area?: string;
 };
 
+type PeriodStats = {
+  sales: number;
+  target: number;
+  deliveries: number;
+  workMinutes: number;
+};
+
+const PERIOD_OPTIONS: { key: PeriodKey; label: string }[] = [
+  { key: "today", label: "今日" },
+  { key: "yesterday", label: "昨日" },
+  { key: "thisWeek", label: "今週" },
+  { key: "lastWeek", label: "先週" },
+  { key: "thisMonth", label: "今月" },
+  { key: "lastMonth", label: "先月" },
+];
+
 function formatCurrency(amount: number) {
-  return `¥${Math.max(0, Math.floor(amount)).toLocaleString()}`;
+  return `¥${Math.max(0, Math.floor(amount)).toLocaleString("ja-JP")}`;
 }
 
 function safeNumber(value: unknown) {
@@ -84,7 +104,7 @@ function recordBelongsToUser(record: StoredRecord, user: UbalogUser | null, devi
 function dedupeRecords(records: StoredRecord[]) {
   const map = new Map<string, StoredRecord>();
   for (const record of records) {
-    if (record.hidden === true) continue;
+    if (record.hidden === true || record.isTestData === true) continue;
     const current = map.get(record.date);
     if (!current) {
       map.set(record.date, record);
@@ -105,6 +125,12 @@ function toIsoDate(date: Date) {
   ).padStart(2, "0")}`;
 }
 
+function addDays(date: Date, days: number) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
 function startOfWeek(date: Date) {
   const next = new Date(date);
   const day = next.getDay();
@@ -112,16 +138,50 @@ function startOfWeek(date: Date) {
   return next;
 }
 
-function sumRecords(records: StoredRecord[], start: string, end: string) {
-  return records
-    .filter((record) => record.date >= start && record.date <= end)
-    .reduce((sum, record) => sum + safeNumber(record.total), 0);
+function periodRange(period: PeriodKey) {
+  const today = new Date();
+  if (period === "today") return { start: toIsoDate(today), end: toIsoDate(today) };
+  if (period === "yesterday") {
+    const yesterday = addDays(today, -1);
+    return { start: toIsoDate(yesterday), end: toIsoDate(yesterday) };
+  }
+
+  const thisWeekStart = startOfWeek(today);
+  if (period === "thisWeek") {
+    return { start: toIsoDate(thisWeekStart), end: toIsoDate(addDays(thisWeekStart, 6)) };
+  }
+  if (period === "lastWeek") {
+    const start = addDays(thisWeekStart, -7);
+    return { start: toIsoDate(start), end: toIsoDate(addDays(start, 6)) };
+  }
+  if (period === "thisMonth") {
+    return {
+      start: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)),
+      end: toIsoDate(new Date(today.getFullYear(), today.getMonth() + 1, 0)),
+    };
+  }
+
+  return {
+    start: toIsoDate(new Date(today.getFullYear(), today.getMonth() - 1, 1)),
+    end: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 0)),
+  };
+}
+
+function totalDeliveries(record: StoredRecord) {
+  return Object.values(record.services ?? {}).reduce(
+    (sum, service) => sum + safeNumber(service?.deliveries),
+    0
+  );
 }
 
 function goalSum(start: string, end: string) {
-  const seenMonths = new Set([start.slice(0, 7), end.slice(0, 7)]);
+  const months = new Set<string>();
+  for (let cursor = new Date(start); toIsoDate(cursor) <= end; cursor = addDays(cursor, 1)) {
+    months.add(toIsoDate(cursor).slice(0, 7));
+  }
+
   let sum = 0;
-  for (const key of seenMonths) {
+  for (const key of months) {
     const plan = getMonthlyGoal(key);
     sum +=
       plan?.dailyGoals
@@ -131,9 +191,29 @@ function goalSum(start: string, end: string) {
   return sum;
 }
 
-function progressPercent(current: number, base: number) {
-  if (base <= 0) return "-";
-  return `${Math.round((current / base) * 100)}%`;
+function statsForPeriod(records: StoredRecord[], period: PeriodKey): PeriodStats {
+  const range = periodRange(period);
+  const scoped = records.filter((record) => record.date >= range.start && record.date <= range.end);
+  return {
+    sales: scoped.reduce((sum, record) => sum + safeNumber(record.total), 0),
+    target: goalSum(range.start, range.end),
+    deliveries: scoped.reduce((sum, record) => sum + totalDeliveries(record), 0),
+    workMinutes: scoped.reduce((sum, record) => sum + safeNumber(record.workMinutes), 0),
+  };
+}
+
+function hourly(sales: number, workMinutes: number) {
+  if (workMinutes <= 0) return 0;
+  return Math.floor(sales / (workMinutes / 60));
+}
+
+function rateText(sales: number, target: number) {
+  if (target <= 0) return "-";
+  return `${Math.floor((sales / target) * 100)}%`;
+}
+
+function periodLabel(period: PeriodKey) {
+  return PERIOD_OPTIONS.find((item) => item.key === period)?.label ?? "今日";
 }
 
 export default function RecordStatsGoalsPanel() {
@@ -141,6 +221,8 @@ export default function RecordStatsGoalsPanel() {
   const [activeUser, setActiveUser] = useState<UbalogUser | null>(null);
   const [deviceId, setDeviceId] = useState("");
   const [currentMonth, setCurrentMonth] = useState(() => new Date());
+  const [firstPeriod, setFirstPeriod] = useState<PeriodKey>("today");
+  const [secondPeriod, setSecondPeriod] = useState<PeriodKey>("thisWeek");
 
   useEffect(() => {
     const load = () => {
@@ -185,24 +267,15 @@ export default function RecordStatsGoalsPanel() {
     return dedupeRecords(filtered);
   }, [activeUser, deviceId, records]);
 
-  const today = new Date();
-  const thisWeekStart = startOfWeek(today);
-  const thisWeekEnd = new Date(thisWeekStart);
-  thisWeekEnd.setDate(thisWeekStart.getDate() + 6);
-  const lastWeekStart = new Date(thisWeekStart);
-  lastWeekStart.setDate(thisWeekStart.getDate() - 7);
-  const lastWeekEnd = new Date(thisWeekStart);
-  lastWeekEnd.setDate(thisWeekStart.getDate() - 1);
-  const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  const thisMonthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-  const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const lastMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
-  const thisWeekTotal = sumRecords(personalRecords, toIsoDate(thisWeekStart), toIsoDate(thisWeekEnd));
-  const lastWeekTotal = sumRecords(personalRecords, toIsoDate(lastWeekStart), toIsoDate(lastWeekEnd));
-  const thisWeekGoal = goalSum(toIsoDate(thisWeekStart), toIsoDate(thisWeekEnd));
-  const thisMonthTotal = sumRecords(personalRecords, toIsoDate(thisMonthStart), toIsoDate(thisMonthEnd));
-  const lastMonthTotal = sumRecords(personalRecords, toIsoDate(lastMonthStart), toIsoDate(lastMonthEnd));
-  const thisMonthGoal = goalSum(toIsoDate(thisMonthStart), toIsoDate(thisMonthEnd));
+  const firstStats = useMemo(
+    () => statsForPeriod(personalRecords, firstPeriod),
+    [firstPeriod, personalRecords]
+  );
+  const secondStats = useMemo(
+    () => statsForPeriod(personalRecords, secondPeriod),
+    [secondPeriod, personalRecords]
+  );
+
   const changeMonth = (diff: number) => {
     setCurrentMonth(
       (current) => new Date(current.getFullYear(), current.getMonth() + diff, 1)
@@ -211,80 +284,65 @@ export default function RecordStatsGoalsPanel() {
 
   return (
     <div className="mt-4 space-y-3 pb-32">
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="text-sm font-black text-gray-900">目標状況</div>
-        <GoalStatusTable
-          title="今週の状況"
-          firstRow={[
-            { label: "今週の売上", value: formatCurrency(thisWeekTotal) },
-            { label: "先週の売上", value: formatCurrency(lastWeekTotal) },
-            { label: "今週の目標", value: thisWeekGoal > 0 ? formatCurrency(thisWeekGoal) : "-" },
-          ]}
-          secondRow={[
-            "",
-            progressPercent(thisWeekTotal, lastWeekTotal),
-            progressPercent(thisWeekTotal, thisWeekGoal),
-          ]}
-        />
-        <GoalStatusTable
-          title="今月の状況"
-          firstRow={[
-            { label: "今月の売上", value: formatCurrency(thisMonthTotal) },
-            { label: "先月の売上", value: formatCurrency(lastMonthTotal) },
-            { label: "今月の目標", value: thisMonthGoal > 0 ? formatCurrency(thisMonthGoal) : "-" },
-          ]}
-          secondRow={[
-            "",
-            progressPercent(thisMonthTotal, lastMonthTotal),
-            progressPercent(thisMonthTotal, thisMonthGoal),
-          ]}
-        />
+      <section className="rounded-2xl bg-white p-3 shadow-sm">
+        <PeriodRow period={firstPeriod} onChange={setFirstPeriod} stats={firstStats} />
+        <div className="my-2 h-px bg-gray-100" />
+        <PeriodRow period={secondPeriod} onChange={setSecondPeriod} stats={secondStats} />
       </section>
 
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="mb-3 text-sm font-black text-gray-900">目標</div>
-        <GoalDashboard
-          records={personalRecords}
-          currentMonth={currentMonth}
-          onChangeMonth={changeMonth}
-        />
-      </section>
+      <GoalDashboard
+        records={personalRecords}
+        currentMonth={currentMonth}
+        onChangeMonth={changeMonth}
+      />
     </div>
   );
 }
 
-function GoalStatusTable({
-  title,
-  firstRow,
-  secondRow,
+function PeriodRow({
+  period,
+  onChange,
+  stats,
 }: {
-  title: string;
-  firstRow: Array<{ label: string; value: string }>;
-  secondRow: [string, string, string];
+  period: PeriodKey;
+  onChange: (period: PeriodKey) => void;
+  stats: PeriodStats;
 }) {
   return (
-    <div className="mt-3">
-      <div className="mb-2 text-xs font-black text-green-700">{title}</div>
-      <div className="overflow-hidden rounded-2xl border border-gray-100 text-center text-[10px] font-black">
-        <div className="grid grid-cols-3 bg-white text-gray-900">
-          {firstRow.map((item) => (
-            <div key={item.label} className="min-w-0 border-r border-gray-100 px-1 py-2 last:border-r-0">
-              <div className="truncate text-[9px] text-gray-500">{item.label}</div>
-              <div className="mt-1 truncate text-[11px] text-gray-900">{item.value}</div>
-            </div>
+    <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-2">
+        <select
+          value={period}
+          onChange={(event) => onChange(event.target.value as PeriodKey)}
+          className="h-9 w-20 shrink-0 rounded-xl border border-gray-200 bg-white px-2 text-xs font-black text-gray-800 outline-none focus:border-green-500"
+          aria-label="期間"
+        >
+          {PERIOD_OPTIONS.map((item) => (
+            <option key={item.key} value={item.key}>
+              {item.label}
+            </option>
           ))}
-        </div>
-        <div className="grid grid-cols-3 border-t border-gray-100 bg-gray-50 text-gray-500">
-          {secondRow.map((value, index) => (
-            <div key={`${title}-${index}`} className="min-w-0 border-r border-gray-100 px-1 py-2 last:border-r-0">
-              <span className="block truncate">
-                {index === 1 ? "対比較 " : index === 2 ? "対目標 " : ""}
-                {value}
-              </span>
-            </div>
-          ))}
+        </select>
+        <div className="grid min-w-0 flex-1 grid-cols-3 gap-1 text-center">
+          <Mini label="売上" value={formatCurrency(stats.sales)} />
+          <Mini label="目標" value={stats.target > 0 ? formatCurrency(stats.target) : "-"} />
+          <Mini label="件数" value={`${stats.deliveries}件`} />
         </div>
       </div>
+      <div className="mt-1 grid grid-cols-3 gap-1 pl-[5.5rem] text-center">
+        <Mini label="時給" value={hourly(stats.sales, stats.workMinutes) > 0 ? formatCurrency(hourly(stats.sales, stats.workMinutes)) : "-"} />
+        <Mini label="達成率" value={rateText(stats.sales, stats.target)} />
+        <Mini label="対象" value={periodLabel(period)} />
+      </div>
+    </div>
+  );
+}
+
+function Mini({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-xl bg-gray-50 px-1 py-2">
+      <div className="truncate text-[10px] font-bold text-gray-500">{label}</div>
+      <div className="mt-0.5 truncate text-[12px] font-black text-gray-900">{value}</div>
     </div>
   );
 }

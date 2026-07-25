@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  getActiveUser,
   ensureActiveUserFromProfile,
+  getActiveUser,
   type UbalogUser,
 } from "@/lib/users";
 import {
@@ -25,15 +25,10 @@ type StoredRecord = {
   userId?: string;
   ownerId?: string;
   deviceId?: string;
-  name?: string;
-  displayName?: string;
-  rankingName?: string;
-  nickname?: string;
   total?: number;
   workMinutes?: number;
   hidden?: boolean;
   isTestData?: boolean;
-  updatedAt?: string;
   services?: Partial<Record<ServiceKey, { amount?: number; deliveries?: number }>>;
 };
 
@@ -42,11 +37,22 @@ type Profile = {
   name?: string;
   nickname?: string;
   rankingName?: string;
+  prefecture?: string;
+  region?: string;
+  area?: string;
 };
 
 type DaySummary = {
   total: number;
 };
+
+const FILTER_BUTTONS: { key: SalesFilterKey; label: string }[] = [
+  { key: "total", label: "合計" },
+  { key: "uber", label: "UB" },
+  { key: "rocket", label: "Ro" },
+  { key: "demae", label: "出前" },
+  { key: "menu", label: "menu" },
+];
 
 function toIsoDate(date: Date) {
   const y = date.getFullYear();
@@ -91,12 +97,12 @@ function buildCalendarCells(month: string) {
 }
 
 function formatMonthLabel(month: string) {
-  const [, monthNumber] = month.split("-").map(Number);
-  return `${Number(month.slice(0, 4))}年${monthNumber}月`;
+  const [year, monthNumber] = month.split("-").map(Number);
+  return `${year}年${monthNumber}月`;
 }
 
 function formatCalendarAmount(amount: number) {
-  if (amount <= 0) return "-";
+  if (amount <= 0) return "";
   const rounded = Math.floor(amount);
   if (rounded >= 100000) return `${Math.floor(rounded / 1000)}K`;
   return rounded.toLocaleString("ja-JP");
@@ -151,18 +157,17 @@ function totalAmount(record: StoredRecord) {
   return safeNumber(record.total) || serviceTotal;
 }
 
-function filteredAmount(record: StoredRecord, filter: SalesFilterKey[]) {
-  if (filter.includes("total")) return totalAmount(record);
-  return filter.reduce((sum, key) => {
-    if (key === "total") return sum;
-    return sum + safeNumber(record.services?.[key]?.amount);
-  }, 0);
+function filteredAmount(record: StoredRecord, filter: SalesFilterKey) {
+  if (filter === "total") return totalAmount(record);
+  return safeNumber(record.services?.[filter]?.amount);
 }
 
-function aggregateByDate(records: StoredRecord[], month: string, filter: SalesFilterKey[]) {
+function aggregateByDate(records: StoredRecord[], month: string, filter: SalesFilterKey) {
   const map = new Map<string, DaySummary>();
   for (const record of records) {
-    if (record.hidden === true || !record.date.startsWith(month)) continue;
+    if (record.hidden === true || record.isTestData === true || !record.date.startsWith(month)) {
+      continue;
+    }
     const current = map.get(record.date) ?? emptySummary();
     current.total += filteredAmount(record, filter);
     map.set(record.date, current);
@@ -170,26 +175,23 @@ function aggregateByDate(records: StoredRecord[], month: string, filter: SalesFi
   return map;
 }
 
-function loadSalesFilter(): SalesFilterKey[] {
-  if (typeof window === "undefined") return ["total"];
-  try {
-    const parsed = JSON.parse(localStorage.getItem(SALES_FILTER_KEY) ?? "null");
-    if (!Array.isArray(parsed)) return ["total"];
-    const allowed: SalesFilterKey[] = ["total", "uber", "rocket", "demae", "menu"];
-    const next = parsed.filter((item): item is SalesFilterKey => allowed.includes(item));
-    return next.length > 0 ? next : ["total"];
-  } catch {
-    return ["total"];
-  }
-}
+function loadSalesFilter(): SalesFilterKey {
+  if (typeof window === "undefined") return "total";
+  const raw = localStorage.getItem(SALES_FILTER_KEY);
+  const allowed: SalesFilterKey[] = ["total", "uber", "rocket", "demae", "menu"];
+  if (raw && allowed.includes(raw as SalesFilterKey)) return raw as SalesFilterKey;
 
-const FILTER_BUTTONS: { key: SalesFilterKey; label: string }[] = [
-  { key: "total", label: "合計" },
-  { key: "uber", label: "U" },
-  { key: "rocket", label: "R" },
-  { key: "demae", label: "出" },
-  { key: "menu", label: "me" },
-];
+  try {
+    const parsed = JSON.parse(raw ?? "null");
+    if (Array.isArray(parsed)) {
+      return parsed.find((item): item is SalesFilterKey => allowed.includes(item)) ?? "total";
+    }
+  } catch {
+    return "total";
+  }
+
+  return "total";
+}
 
 export default function RecordGoalCalendar({
   selectedDate,
@@ -201,7 +203,7 @@ export default function RecordGoalCalendar({
   const [records, setRecords] = useState<StoredRecord[]>([]);
   const [activeUser, setActiveUser] = useState<UbalogUser | null>(null);
   const [deviceId, setDeviceId] = useState("");
-  const [salesFilter, setSalesFilter] = useState<SalesFilterKey[]>(loadSalesFilter);
+  const [salesFilter, setSalesFilter] = useState<SalesFilterKey>(loadSalesFilter);
   const month = monthKeyFromIso(selectedDate);
   const today = todayIsoDate();
 
@@ -243,12 +245,13 @@ export default function RecordGoalCalendar({
     };
   }, []);
 
-  const personalRecords = useMemo(() => {
-    const filtered = activeUser
-      ? records.filter((record) => recordBelongsToUser(record, activeUser, deviceId))
-      : [];
-    return filtered;
-  }, [activeUser, deviceId, records]);
+  const personalRecords = useMemo(
+    () =>
+      activeUser
+        ? records.filter((record) => recordBelongsToUser(record, activeUser, deviceId))
+        : [],
+    [activeUser, deviceId, records]
+  );
   const summaries = useMemo(
     () => aggregateByDate(personalRecords, month, salesFilter),
     [month, personalRecords, salesFilter]
@@ -256,15 +259,8 @@ export default function RecordGoalCalendar({
   const calendarCells = useMemo(() => buildCalendarCells(month), [month]);
 
   const updateFilter = (key: SalesFilterKey) => {
-    const next =
-      key === "total"
-        ? ["total" as const]
-        : salesFilter.includes(key)
-        ? salesFilter.filter((item) => item !== key && item !== "total")
-        : [...salesFilter.filter((item) => item !== "total"), key];
-    const normalized = next.length > 0 ? next : (["total"] as SalesFilterKey[]);
-    setSalesFilter(normalized);
-    localStorage.setItem(SALES_FILTER_KEY, JSON.stringify(normalized));
+    setSalesFilter(key);
+    localStorage.setItem(SALES_FILTER_KEY, key);
   };
 
   const changeMonth = (diff: number) => {
@@ -274,7 +270,7 @@ export default function RecordGoalCalendar({
   };
 
   return (
-    <section className="-mx-3 mt-0 overflow-hidden rounded-2xl bg-white p-1 shadow-sm">
+    <section className="-mx-4 mt-0 overflow-hidden rounded-2xl bg-white p-1.5 shadow-sm">
       <div className="flex items-center gap-1 px-0.5">
         <button
           type="button"
@@ -282,20 +278,20 @@ export default function RecordGoalCalendar({
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-green-100 text-base font-black text-green-700"
           aria-label="前月"
         >
-          ‹
+          {"<"}
         </button>
-        <div className="min-w-0 flex-1 text-center text-[13px] font-black text-gray-900">
+        <div className="min-w-0 flex-1 text-center text-sm font-black text-gray-900">
           {formatMonthLabel(month)}
         </div>
         <div className="flex shrink-0 gap-0.5">
           {FILTER_BUTTONS.map((item) => {
-            const active = salesFilter.includes(item.key);
+            const active = salesFilter === item.key;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => updateFilter(item.key)}
-                className={`h-7 rounded-full px-1.5 text-[10px] font-black active:scale-95 ${
+                className={`h-7 rounded-full px-2 text-[10px] font-black active:scale-95 ${
                   active ? "bg-green-600 text-white" : "bg-gray-100 text-gray-600"
                 }`}
               >
@@ -310,7 +306,7 @@ export default function RecordGoalCalendar({
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-green-100 text-base font-black text-green-700"
           aria-label="翌月"
         >
-          ›
+          {">"}
         </button>
       </div>
 
@@ -322,7 +318,7 @@ export default function RecordGoalCalendar({
         </div>
         <div className="grid grid-cols-7 gap-0.5">
           {calendarCells.map((date, index) => {
-            if (!date) return <div key={`blank-${index}`} className="min-h-[44px]" />;
+            if (!date) return <div key={`blank-${index}`} className="min-h-[52px]" />;
             const summary = summaries.get(date) ?? emptySummary();
             const isToday = date === today;
             const isSelected = date === selectedDate;
@@ -333,19 +329,19 @@ export default function RecordGoalCalendar({
                 onClick={() => {
                   onSelectDate(date);
                 }}
-                className={`min-h-[44px] min-w-0 rounded-lg border px-0.5 py-0.5 text-left tracking-tight ${
+                className={`min-h-[52px] min-w-0 rounded-lg border px-1 py-1 text-left tracking-tight ${
                   isSelected
                     ? "border-blue-500 bg-blue-50 ring-2 ring-blue-100"
                     : summary.total > 0
-                    ? "border-green-200 bg-green-50"
-                    : "border-gray-100 bg-white"
+                      ? "border-green-200 bg-green-50"
+                      : "border-gray-100 bg-white"
                 } ${isToday ? "outline outline-2 outline-offset-0 outline-amber-400" : ""}`}
               >
-                <div className={`text-[12px] font-black leading-none ${isToday ? "text-amber-700" : "text-gray-900"}`}>
+                <div className={`text-[13px] font-black leading-none ${isToday ? "text-amber-700" : "text-gray-900"}`}>
                   {Number(date.slice(8, 10))}
                 </div>
-                <div className="mt-1 whitespace-nowrap text-[10px] font-black leading-tight text-green-700">
-                  {summary.total > 0 ? formatCalendarAmount(summary.total) : ""}
+                <div className="mt-1.5 whitespace-nowrap text-[12px] font-black leading-tight text-green-700">
+                  {formatCalendarAmount(summary.total)}
                 </div>
               </button>
             );
